@@ -15,79 +15,155 @@ const props = defineProps({ source: { type: Object, required: true } })
 const bluff = computed(() => props.source)
 const v = computed(() => props.source.view)
 
+const who = (uid) =>
+  uid === props.source.me ? 'You' : (props.source.seats[uid]?.name ?? 'Someone')
+
+/**
+ * Seats around a round table: the others arc across the top, you sit at the
+ * bottom behind your own cards. Spread over the upper half so a three-player
+ * game does not leave somebody marooned off at the side.
+ */
+const ring = computed(() => {
+  const list = bluff.value.opponents
+  const n = list.length
+  return list.map((o, i) => {
+    // 180deg (left) round to 0deg (right), evenly spaced, ends inset.
+    const rad = ((180 - ((i + 1) * 180) / (n + 1)) * Math.PI) / 180
+    return {
+      ...o,
+      style: {
+        left: `${50 + 46 * Math.cos(rad)}%`,
+        top: `${52 - 46 * Math.sin(rad)}%`,
+      },
+    }
+  })
+})
+
 /** The face-down stack in the middle, capped so a huge pile still fits. */
-const pileCards = computed(() => Math.min(v.value?.pileCount ?? 0, 6))
+const pileCards = computed(() => Math.min(v.value?.pileCount ?? 0, 5))
 
 const claimWord = computed(() => {
   const r = bluff.value.activeRank
   return r ? (RANK_NAME[r] ?? r) : ''
 })
 
+/** The latest thing put on the pile, spelled out — the claim, not the cards. */
+const latest = computed(() => {
+  const p = v.value?.lastPlay
+  if (!p) return null
+  return {
+    text: `${who(p.uid)} put down ${p.count} × ${RANK_NAME[p.rank] ?? p.rank}`,
+    mine: p.uid === bluff.value.me,
+  }
+})
+
+const myPlace = computed(() => {
+  const at = (v.value?.finished ?? []).indexOf(bluff.value.me)
+  return at < 0 ? null : at + 1
+})
+const ordinal = (n) => ['', '1st', '2nd', '3rd'][n] ?? `${n}th`
+
 const headline = computed(() => {
   const view = v.value
   if (!view) return ''
+  if (view.endVote) {
+    return view.endVote.by === bluff.value.me
+      ? 'Waiting — you offered to end it here.'
+      : `${who(view.endVote.by)} wants to end the game here.`
+  }
   if (bluff.value.revealing) return view.reveal.bluffing ? 'Caught bluffing!' : 'That was honest.'
+  if (view.spectating) return `You went out ${ordinal(myPlace.value)}. Watching the rest.`
   if (view.pendingWin) {
-    const who = bluff.value.seats[view.pendingWin]?.name ?? 'They'
     return view.pendingWin === bluff.value.me
-      ? 'Your last card is down — can they call it?'
-      : `${who} is out of cards. Call it or let it go.`
+      ? 'Your last card is down — can anyone call it?'
+      : `${who(view.pendingWin)} is out of cards. Call it, or it is over.`
   }
-  if (!bluff.value.myTurn) {
-    const who = bluff.value.seats[view.turnUid]?.name ?? ''
-    return `${who} is thinking…`
-  }
+  if (!bluff.value.myTurn) return `${who(view.turnUid)} is thinking…`
   if (!view.rank) return 'Your turn — open with any rank.'
   return `Playing ${claimWord.value}s.`
-})
-
-const lastLine = computed(() => {
-  const h = v.value?.history ?? []
-  for (let i = h.length - 1; i >= 0; i--) {
-    const e = h[i]
-    const who = (uid) => (uid === bluff.value.me ? 'You' : (bluff.value.seats[uid]?.name ?? '?'))
-    if (e.type === 'play') {
-      return `${who(e.uid)} put down ${e.count} × ${RANK_NAME[e.rank] ?? e.rank}`
-    }
-    if (e.type === 'pass') return `${who(e.uid)} passed`
-    if (e.type === 'challenge') {
-      return e.bluffing
-        ? `${who(e.uid)} caught ${who(e.accused)} — ${e.picked} cards`
-        : `${who(e.accused)} was honest — ${who(e.uid)} took ${e.picked}`
-    }
-    if (e.type === 'rank-ended') return 'Everyone passed — rank over'
-  }
-  return 'Cards dealt.'
 })
 
 const canPass = computed(
   () => bluff.value.myTurn && !bluff.value.revealing && v.value?.legal.includes('pass'),
 )
+// Anyone may call a bluff, turn or no turn, so this is not gated on myTurn.
 const canCall = computed(
-  () => bluff.value.myTurn && !bluff.value.revealing && v.value?.legal.includes('challenge'),
+  () => !bluff.value.revealing && Boolean(v.value?.legal.includes('challenge')),
 )
-const opening = computed(
-  () => bluff.value.myTurn && !v.value?.rank && !v.value?.pendingWin,
-)
+const opening = computed(() => bluff.value.myTurn && !v.value?.rank && !v.value?.pendingWin)
+
+/**
+ * The hand sits as one fanned deck rather than a row that scrolls away. The
+ * overlap tightens as the hand grows, so it always stays in the same place.
+ */
+const fan = computed(() => {
+  const n = bluff.value.hand.length
+  if (!n) return { step: 0, width: 74 }
+  const step = Math.max(15, Math.min(34, Math.floor(260 / Math.max(1, n - 1))))
+  return { step, width: 74 + step * (n - 1) }
+})
+
+const tilt = (i, n) => (n < 2 ? 0 : (i - (n - 1) / 2) * Math.min(3, 26 / n))
 </script>
 
 <template>
   <div v-if="v" class="relative flex flex-1 flex-col">
     <slot name="chat" />
 
-    <!-- Opponents --------------------------------------------------------- -->
-    <div class="flex justify-center gap-2">
+    <!-- The table ---------------------------------------------------------- -->
+    <div class="relative mt-1 h-[20.5rem] w-full">
       <div
-        v-for="o in bluff.opponents"
+        class="absolute left-1/2 top-[52%] h-[13.5rem] w-[17.5rem] -translate-x-1/2 -translate-y-1/2 rounded-[50%] border-[3px] border-white/15 bg-violet-800/45 shadow-[inset_0_8px_24px_rgba(0,0,0,0.35)]"
+        aria-hidden="true"
+      />
+
+      <!-- what is actually on the table -->
+      <div
+        class="absolute left-1/2 top-[52%] flex -translate-x-1/2 -translate-y-1/2 flex-col items-center"
+      >
+        <div class="relative grid h-[104px] w-[74px] place-items-center">
+          <PlayingCard
+            v-for="i in pileCards"
+            :key="i"
+            :face="false"
+            size="lg"
+            class="absolute"
+            :style="{
+              transform: `translate(${(i - 3) * 4}px, ${(i - 3) * -2.5}px) rotate(${(i - 3) * 5}deg)`,
+            }"
+          />
+          <span
+            v-if="!v.pileCount"
+            class="grid h-[104px] w-[74px] place-items-center rounded-xl border-2 border-dashed border-white/25 text-[0.65rem] font-bold text-white/40"
+            >empty</span
+          >
+          <span
+            v-if="v.pileCount"
+            class="absolute -bottom-2 grid h-7 min-w-[1.75rem] place-items-center rounded-full bg-ink px-2 font-display text-sm font-bold text-white shadow-float"
+            :title="`${v.pileCount} cards face-down on the table`"
+            >{{ v.pileCount }}</span
+          >
+        </div>
+
+        <span v-if="v.rank" class="pill mt-3 bg-sunny text-ink">
+          Rank <strong>{{ claimWord }}</strong>
+        </span>
+        <span v-else class="pill mt-3 bg-white/20 text-white">No rank yet</span>
+      </div>
+
+      <!-- everyone else, around the rim -->
+      <div
+        v-for="o in ring"
         :key="o.uid"
-        class="flex w-[4.4rem] flex-col items-center gap-1 rounded-2xl px-1 py-2 transition"
-        :class="o.onTurn ? 'bg-white/20' : ''"
+        class="absolute flex w-[4.6rem] -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-0.5"
+        :style="o.style"
       >
         <span class="relative">
-          <PlayerAvatar :seed="o.uid" :size="42" :ring="o.onTurn ? 'turn' : ''" />
+          <PlayerAvatar :seed="o.uid" :size="44" :ring="o.onTurn ? 'turn' : ''" />
           <span
             class="absolute -bottom-1 -right-1 grid h-5 min-w-[1.25rem] place-items-center rounded-full px-1 font-display text-[0.7rem] font-bold text-white"
             :class="o.cards === 0 ? 'bg-coral' : 'bg-ink'"
+            :title="`${o.cards} cards in hand`"
             >{{ o.cards }}</span
           >
         </span>
@@ -112,56 +188,8 @@ const opening = computed(
           >played</span
         >
       </div>
-    </div>
 
-    <!-- The middle -------------------------------------------------------- -->
-    <div class="relative mt-3 flex flex-1 flex-col items-center justify-center">
-      <p class="px-2 text-center font-display text-base font-bold text-white">{{ headline }}</p>
-
-      <!-- Pile -->
-      <div class="relative mt-4 grid h-[104px] place-items-center">
-        <PlayingCard
-          v-for="i in pileCards"
-          :key="i"
-          :face="false"
-          size="lg"
-          class="absolute"
-          :style="{
-            transform: `translate(${(i - 3) * 5}px, ${(i - 3) * -3}px) rotate(${(i - 3) * 4}deg)`,
-          }"
-        />
-        <span
-          v-if="!v.pileCount"
-          class="grid h-[104px] w-[74px] place-items-center rounded-xl border-2 border-dashed border-white/30 text-center text-[0.65rem] font-bold text-white/50"
-          >empty</span
-        >
-      </div>
-
-      <p class="mt-3 font-display text-sm font-bold text-white/80">
-        {{ v.pileCount }} card<span v-if="v.pileCount !== 1">s</span> on the table
-      </p>
-
-      <!-- Rank and pass counter -->
-      <div class="mt-3 flex flex-wrap items-center justify-center gap-2">
-        <span v-if="v.rank" class="pill bg-sunny text-ink">
-          Rank <strong>{{ claimWord }}</strong>
-        </span>
-        <span v-else class="pill bg-white/20 text-white">No rank yet</span>
-        <span v-if="v.lastPlay" class="pill bg-white/20 text-white">
-          claimed {{ v.lastPlay.count }}
-        </span>
-        <span
-          v-if="v.passStreak"
-          class="pill bg-white/20 text-white"
-          :title="`${v.passStreak} of ${v.order.length} players have passed in a row`"
-        >
-          <Icon name="chevron" :size="14" /> {{ v.passStreak }}/{{ v.order.length }} passed
-        </span>
-      </div>
-
-      <p class="mt-2 px-3 text-center text-xs font-semibold text-white/60">{{ lastLine }}</p>
-
-      <!-- Challenge reveal -->
+      <!-- Challenge reveal, over the middle of the table -->
       <Transition
         enter-active-class="transition duration-200"
         enter-from-class="opacity-0 scale-90"
@@ -170,7 +198,7 @@ const opening = computed(
       >
         <div
           v-if="bluff.revealing"
-          class="absolute inset-x-0 top-1/2 z-30 mx-auto w-[19rem] -translate-y-1/2 rounded-4xl p-4 text-center shadow-float"
+          class="absolute left-1/2 top-[52%] z-30 w-[19rem] -translate-x-1/2 -translate-y-1/2 rounded-4xl p-4 text-center shadow-float"
           :class="v.reveal.bluffing ? 'bg-coral' : 'bg-grass'"
           role="status"
         >
@@ -178,8 +206,8 @@ const opening = computed(
             {{ v.reveal.bluffing ? 'Bluff!' : 'Honest.' }}
           </p>
           <p class="text-xs font-bold text-white/85">
-            claimed {{ v.reveal.cards.length }} ×
-            {{ RANK_NAME[v.reveal.rank] ?? v.reveal.rank }}
+            {{ who(v.reveal.challenger) }} called {{ who(v.reveal.accused) }} — claimed
+            {{ v.reveal.cards.length }} × {{ RANK_NAME[v.reveal.rank] ?? v.reveal.rank }}
           </p>
           <div class="mt-2 flex flex-wrap justify-center gap-1.5">
             <PlayingCard
@@ -191,16 +219,80 @@ const opening = computed(
             />
           </div>
           <p class="mt-2 font-display text-sm font-bold text-white">
-            {{ v.reveal.collector === bluff.me ? 'You take' : `${bluff.seats[v.reveal.collector]?.name} takes` }}
+            {{ who(v.reveal.collector) }} take{{ v.reveal.collector === bluff.me ? '' : 's' }}
             {{ v.reveal.pileSize }} cards
           </p>
         </div>
       </Transition>
     </div>
 
+    <!-- What is going on --------------------------------------------------- -->
+    <p class="px-2 text-center font-display text-base font-bold text-white">{{ headline }}</p>
+
+    <div class="mt-2 rounded-2xl bg-black/20 px-3 py-2">
+      <div class="flex items-center justify-between gap-2">
+        <span class="font-display text-xs font-bold uppercase tracking-wide text-white/55">
+          On the table
+        </span>
+        <span class="flex items-center gap-2">
+          <span class="pill bg-white/15 py-0.5 text-xs text-white">
+            {{ v.pileCount }} card<span v-if="v.pileCount !== 1">s</span>
+          </span>
+          <span
+            v-if="v.discarded"
+            class="pill bg-white/10 py-0.5 text-xs text-white/60"
+            title="Swept away when a rank ended with everyone passing"
+          >
+            {{ v.discarded }} cleared
+          </span>
+        </span>
+      </div>
+
+      <p
+        v-if="latest"
+        class="mt-1 truncate font-display text-sm font-bold"
+        :class="latest.mine ? 'text-sunny' : 'text-white'"
+      >
+        {{ latest.text }}
+      </p>
+      <p v-else class="mt-1 font-display text-sm font-bold text-white/50">Nothing claimed yet.</p>
+
+      <p v-if="v.passStreak" class="mt-0.5 text-xs font-semibold text-white/55">
+        {{ v.passStreak }} of {{ v.order.length }} passed in a row — at {{ v.order.length }} the
+        table is cleared.
+      </p>
+    </div>
+
+    <!-- An offer to stop, when two are left ------------------------------- -->
+    <div
+      v-if="v.endVote && !v.spectating"
+      class="mt-2 rounded-2xl bg-sunny px-3 py-3 text-center"
+    >
+      <p class="font-display text-sm font-bold text-ink">
+        {{
+          v.endVote.by === bluff.me
+            ? 'Waiting for them to answer…'
+            : `${who(v.endVote.by)} wants to end the game here.`
+        }}
+      </p>
+      <p class="mt-0.5 text-xs font-semibold text-ink-soft">
+        Agreeing settles the places by who is holding fewer cards.
+      </p>
+      <div v-if="v.legal.includes('accept-end')" class="mt-2 flex gap-2">
+        <PopButton tone="grass" size="sm" class="flex-1" @click="bluff.answerEnd(true)">
+          <Icon name="check" :size="17" /> Accept
+        </PopButton>
+        <PopButton tone="white" size="sm" class="flex-1" @click="bluff.answerEnd(false)">
+          Keep playing
+        </PopButton>
+      </div>
+    </div>
+
     <!-- Rank picker, only when opening a fresh round ----------------------- -->
-    <div v-if="opening" class="mt-2">
-      <p class="mb-1.5 text-center font-display text-xs font-bold uppercase tracking-wide text-white/60">
+    <div v-if="opening && !v.endVote" class="mt-2">
+      <p
+        class="mb-1.5 text-center font-display text-xs font-bold uppercase tracking-wide text-white/60"
+      >
         Name your rank
       </p>
       <div class="flex flex-wrap justify-center gap-1.5">
@@ -219,9 +311,22 @@ const opening = computed(
       </div>
     </div>
 
-    <!-- Hand --------------------------------------------------------------- -->
-    <div class="mt-3">
-      <div class="mb-1.5 flex items-baseline justify-between px-1">
+    <!-- Once you are out there is no hand and nothing to press ------------- -->
+    <div v-if="v.spectating" class="mt-auto pb-4 text-center safe-b">
+      <div class="rounded-4xl bg-black/20 px-4 py-5">
+        <Icon name="trophy" :size="34" class="mx-auto text-sunny" />
+        <p class="mt-1 font-display text-lg font-bold text-white">
+          You finished {{ ordinal(myPlace) }}
+        </p>
+        <p class="mt-0.5 text-sm font-semibold text-white/60">
+          {{ v.activeCount }} still playing for the next place.
+        </p>
+      </div>
+    </div>
+
+    <!-- Your hand, fanned in one place -------------------------------------- -->
+    <div v-else class="mt-auto">
+      <div class="mb-1 flex items-baseline justify-between px-1">
         <span class="font-display text-xs font-bold uppercase tracking-wide text-white/60">
           Your hand · {{ bluff.hand.length }}
         </span>
@@ -229,13 +334,24 @@ const opening = computed(
           {{ bluff.selected.length }} selected
         </span>
       </div>
-      <div class="no-bar -mx-4 overflow-x-auto px-4 pb-3 pt-3">
-        <div class="flex gap-1.5">
+
+      <div class="no-bar overflow-x-auto pb-1 pt-4">
+        <div
+          class="relative mx-auto h-[116px]"
+          :style="{ width: `${fan.width}px` }"
+          role="group"
+          aria-label="Your hand"
+        >
           <button
-            v-for="card in bluff.hand"
+            v-for="(card, i) in bluff.hand"
             :key="card.id"
             type="button"
-            class="shrink-0"
+            class="absolute top-0 origin-bottom transition-transform duration-150"
+            :style="{
+              left: `${i * fan.step}px`,
+              transform: `rotate(${tilt(i, bluff.hand.length)}deg)`,
+              zIndex: bluff.selected.includes(card.id) ? 50 + i : i,
+            }"
             :aria-pressed="bluff.selected.includes(card.id)"
             @click="bluff.toggleCard(card.id)"
           >
@@ -251,19 +367,13 @@ const opening = computed(
     </div>
 
     <!-- Actions ------------------------------------------------------------ -->
-    <div class="pb-3 safe-b">
+    <div v-if="!v.spectating && !v.endVote" class="pb-3 pt-1 safe-b">
       <div class="flex gap-2">
-        <PopButton
-          v-if="canCall"
-          tone="coral"
-          size="md"
-          class="flex-1"
-          @click="bluff.callBluff()"
-        >
+        <PopButton v-if="canCall" tone="coral" size="md" class="flex-1" @click="bluff.callBluff()">
           <Icon name="eye" :size="19" /> Bluff!
         </PopButton>
         <PopButton
-          v-if="!v.pendingWin"
+          v-if="bluff.myTurn && !v.pendingWin"
           tone="grass"
           size="md"
           class="flex-1"
@@ -274,30 +384,53 @@ const opening = computed(
           {{ bluff.selected.length ? `Play ${bluff.selected.length}` : 'Play' }}
         </PopButton>
         <PopButton
+          v-if="bluff.myTurn"
           tone="lilac"
           size="md"
-          :class="canCall && !v.pendingWin ? '' : 'flex-1'"
+          :class="canCall ? '' : 'flex-1'"
           :disabled="!canPass"
           @click="bluff.passTurn()"
         >
           Pass
         </PopButton>
       </div>
+
       <p
-        v-if="bluff.myTurn && !v.pendingWin && bluff.selected.length && !bluff.activeRank"
+        v-if="!bluff.myTurn && !canCall"
+        class="mt-2 text-center text-xs font-semibold text-white/50"
+      >
+        Waiting for {{ who(v.turnUid) }}.
+      </p>
+      <p
+        v-else-if="!bluff.myTurn"
+        class="mt-2 text-center text-xs font-semibold text-white/55"
+      >
+        Not your turn — but anyone can call a bluff.
+      </p>
+      <p
+        v-else-if="bluff.selected.length && !bluff.activeRank"
         class="mt-2 text-center text-xs font-bold text-sunny"
       >
         Pick the rank you are claiming.
       </p>
       <p
-        v-else-if="bluff.myTurn && !canPass && !v.pendingWin"
+        v-else-if="!canPass && !v.pendingWin"
         class="mt-2 text-center text-xs font-semibold text-white/55"
       >
         You opened the rank, so you have to play something.
       </p>
+
+      <!-- Down to two: either may offer to call it there. -->
+      <button
+        v-if="bluff.canEnd"
+        type="button"
+        class="mt-3 w-full text-center text-xs font-bold text-white/60 underline underline-offset-4"
+        @click="bluff.proposeEnd()"
+      >
+        Just the two of you — offer to end it here
+      </button>
     </div>
 
-    <!-- A rejected move says why -->
     <Transition
       enter-active-class="transition duration-200"
       enter-from-class="opacity-0 translate-y-2"

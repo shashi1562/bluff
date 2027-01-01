@@ -3,10 +3,12 @@ import { DeniedError, canRead, createMockServer, createMockTransport } from '../
 import { nextStep, runStep } from '../src/lib/onlineDriver.js'
 import {
   PHASE,
+  answerEndPatch,
   challengePatch,
   listOf,
   passPatch,
   playPatch,
+  proposeEndPatch,
   viewOf,
 } from '../src/lib/onlineRoom.js'
 import { decide } from '../src/lib/bots.js'
@@ -240,15 +242,27 @@ describe('a challenge, end to end', () => {
     expect(r.order[r.table.seat]).toBe(accused) // the accused opens next
   })
 
-  it('only offers the call to the immediate next player', () => {
+  it('offers the call to everyone but the player who claimed', () => {
     const { t, accused, challenger } = afterFalseClaim()
-    const others = t.humans.filter((u) => u !== challenger)
-    expect(viewOf(t.at(challenger), challenger).legal).toContain('challenge')
-    for (const uid of others) {
-      expect(viewOf(t.at(uid), uid).legal).not.toContain('challenge')
-      expect(() => challengePatch(t.at(uid), { me: uid })).toThrow()
+    for (const uid of t.humans.filter((u) => u !== accused)) {
+      expect(viewOf(t.at(uid), uid).legal).toContain('challenge')
     }
+    expect(viewOf(t.at(accused), accused).legal).not.toContain('challenge')
+    expect(() => challengePatch(t.at(accused), { me: accused })).toThrow(/yourself/i)
     expect(accused).not.toBe(challenger)
+  })
+
+  it('gives the call to whoever claims it first', async () => {
+    const { t, accused } = afterFalseClaim()
+    const racers = t.humans.filter((u) => u !== accused)
+    // Everybody reaches for it at once; the transport settles it.
+    const results = racers.map((uid) => t.io[uid].claimChallenge(uid))
+    expect(results.filter(Boolean)).toHaveLength(1)
+
+    const winner = racers[results.indexOf(true)]
+    expect(t.at('A').table.challenger).toBe(winner)
+    await t.settle()
+    expect(t.at('A').reveal.challenger).toBe(winner)
   })
 
   it('shuts the window as soon as the next player does something else', () => {
@@ -273,7 +287,7 @@ describe('a challenge, end to end', () => {
 })
 
 describe('passing online', () => {
-  it('ends the rank only after a full circuit, and leaves the pile alone', () => {
+  it('ends the rank after a full circuit and sweeps the pile away', () => {
     const t = table({ seed: 4 })
     t.io.A.deal({ decks: 1 })
     const opener = t.at('A').order[t.at('A').table.seat]
@@ -302,7 +316,9 @@ describe('passing online', () => {
     const r = t.at('A')
     expect(r.table.rank).toBe(null)
     expect(r.table.passStreak).toBe(0)
-    expect(r.table.pileCount).toBe(pile) // nobody picked it up
+    // Nobody wanted them and nobody was caught, so they leave the game.
+    expect(r.table.pileCount).toBe(0)
+    expect(r.table.discarded).toBe(pile)
     expect(r.order[r.table.seat]).toBe(opener) // last submitter opens
   })
 })
@@ -344,8 +360,9 @@ describe('a full online game', () => {
 
     const r = t.at('A')
     expect(r.status).toBe('done')
-    expect(r.table.winner).toBeTruthy()
-    expect(r.players[r.table.winner].cards).toBe(0)
+    // Everyone but the last player got out, in the order they managed it.
+    expect(listOf(r.table.finished)).toHaveLength(r.order.length - 1)
+    expect(r.players[listOf(r.table.finished)[0]].cards).toBe(0)
   })
 
   it('keeps all 52 cards accounted for throughout', async () => {
@@ -359,12 +376,12 @@ describe('a full online game', () => {
       if (r.status !== 'playing') break
 
       const held = r.order.reduce((n, u) => n + r.players[u].cards, 0)
-      expect(held + r.table.pileCount).toBe(52)
+      expect(held + r.table.pileCount + (r.table.discarded ?? 0)).toBe(52)
       // And the counts are not a story the table tells: the cards are there.
       const real =
         listOf(room.hands?.A).length +
         r.order.filter((u) => u !== 'A').reduce((n, u) => n + listOf(room.botHands?.[u]).length, 0)
-      expect(real + listOf(room.pile).length).toBe(52)
+      expect(real + listOf(room.pile).length + (r.table.discarded ?? 0)).toBe(52)
 
       const turn = r.order[r.table.seat]
       if (turn !== 'A') continue
@@ -379,6 +396,90 @@ describe('a full online game', () => {
       }
     }
     expect(t.at('A').status).toBe('done')
+  })
+})
+
+describe('places and ending early, online', () => {
+  /** Drive a table to two players left, by hand. */
+  function twoLeft() {
+    const t = table({ seed: 6 })
+    t.io.A.deal({ decks: 1 })
+    // Park A and B in the stands with empty hands.
+    t.io.A.update({
+      'table/finished': ['A', 'B'],
+      'table/seat': 2,
+      'table/rank': '4',
+      'table/lastSubmitter': 'C',
+      'players/A/cards': 0,
+      'players/B/cards': 0,
+      'players/C/cards': 3,
+      'players/D/cards': 5,
+      'hands/A': null,
+      'hands/B': null,
+    })
+    return t
+  }
+
+  it('gives a finished player nothing to do but watch', () => {
+    const t = twoLeft()
+    expect(viewOf(t.at('A'), 'A').spectating).toBe(true)
+    expect(viewOf(t.at('A'), 'A').legal).toEqual([])
+    expect(viewOf(t.at('C'), 'C').spectating).toBe(false)
+    expect(() => passPatch(t.at('A'), { me: 'A', at: 1, key: t.io.A.key })).toThrow()
+  })
+
+  it('steps over finished players when the turn moves', () => {
+    const t = twoLeft()
+    const hand = listOf(t.io.C.read('hands/C'))
+    t.io.C.update(
+      playPatch(t.at('C'), { me: 'C', cardIds: [hand[0].id], at: 2, key: t.io.C.key }),
+    )
+    // A and B are out, so it goes straight to D.
+    expect(t.at('C').order[t.at('C').table.seat]).toBe('D')
+  })
+
+  it('counts a pass run against the players still in', () => {
+    const t = twoLeft()
+    t.io.C.update(passPatch(t.at('C'), { me: 'C', at: 3, key: t.io.C.key }))
+    expect(t.at('C').table.rank).toBe('4')
+    t.io.D.update(passPatch(t.at('D'), { me: 'D', at: 4, key: t.io.D.key }))
+    // Two active players, so two passes end the rank.
+    expect(t.at('D').table.rank).toBe(null)
+  })
+
+  it('needs both players to agree before it stops', () => {
+    const t = twoLeft()
+    t.io.C.update(proposeEndPatch(t.at('C'), { me: 'C', at: 5, key: t.io.C.key }))
+    expect(t.at('D').table.endVote).toMatchObject({ by: 'C' })
+    expect(viewOf(t.at('D'), 'D').legal).toEqual(['accept-end', 'decline-end'])
+    expect(viewOf(t.at('C'), 'C').legal).toEqual([])
+
+    // Declining puts everyone back where they were.
+    t.io.D.update(answerEndPatch(t.at('D'), { me: 'D', accept: false, at: 6, key: t.io.D.key }))
+    expect(t.at('C').table.endVote).toBe(null)
+    expect(t.at('C').status).toBe('playing')
+  })
+
+  it('ends on agreement, fewest cards taking the better place', () => {
+    const t = twoLeft()
+    t.io.C.update(proposeEndPatch(t.at('C'), { me: 'C', at: 5, key: t.io.C.key }))
+    t.io.D.update(answerEndPatch(t.at('D'), { me: 'D', accept: true, at: 7, key: t.io.D.key }))
+
+    const r = t.at('A')
+    expect(r.status).toBe('done')
+    // C held 3, D held 5, so C takes third and D comes last.
+    expect(listOf(r.table.finished)).toEqual(['A', 'B', 'C'])
+    expect(viewOf(r, 'A').lastPlayer).toBe('D')
+  })
+
+  it('refuses an answer from somebody it was not put to', () => {
+    const t = twoLeft()
+    t.io.C.update(proposeEndPatch(t.at('C'), { me: 'C', at: 5, key: t.io.C.key }))
+    for (const uid of ['A', 'C']) {
+      expect(() =>
+        answerEndPatch(t.at(uid), { me: uid, accept: true, at: 8, key: t.io[uid].key }),
+      ).toThrow(/not yours/i)
+    }
   })
 })
 

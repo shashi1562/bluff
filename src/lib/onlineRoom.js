@@ -38,12 +38,17 @@ export function blankTable() {
     passStreak: 0,
     lastSubmitter: null,
     pendingWin: null,
-    winner: null,
     pileCount: 0,
+    discarded: 0,
     phase: PHASE.PLAY,
     challenger: null,
     collector: null,
     lastPlay: null,
+    // Players who have emptied their hands, in the order they managed it.
+    // First in the list is first place.
+    finished: [],
+    // With two left, either may offer to stop; the other has to agree.
+    endVote: null,
   }
 }
 
@@ -75,7 +80,8 @@ export function asEngineState(room) {
     passStreak: t.passStreak ?? 0,
     lastSubmitter: t.lastSubmitter ?? null,
     pendingWin: t.pendingWin ?? null,
-    winner: t.winner ?? null,
+    finished: listOf(t.finished),
+    endVote: t.endVote ?? null,
     hands: {},
     pile: [],
     history: room?.history ?? [],
@@ -88,8 +94,10 @@ export function viewOf(room, me) {
   const order = room?.order ?? []
   const counts = {}
   for (const uid of order) counts[uid] = room?.players?.[uid]?.cards ?? 0
+  const finished = listOf(t.finished)
 
   return {
+    me,
     status: room?.status ?? 'lobby',
     decks: room?.decks ?? 1,
     order,
@@ -99,12 +107,19 @@ export function viewOf(room, me) {
     counts,
     hand: room?.hand ?? [],
     pileCount: t.pileCount ?? 0,
+    discarded: t.discarded ?? 0,
     lastPlay: t.lastPlay ?? null,
     passStreak: t.passStreak ?? 0,
+    activeCount: order.filter((uid) => !finished.includes(uid)).length,
     lastSubmitter: t.lastSubmitter ?? null,
     pendingWin: t.pendingWin ?? null,
     reveal: room?.reveal ?? null,
-    winner: t.winner ?? null,
+    finished,
+    endVote: t.endVote ?? null,
+    spectating: finished.includes(me),
+    winner: finished[0] ?? null,
+    lastPlayer:
+      room?.status === 'done' ? (order.find((uid) => !finished.includes(uid)) ?? null) : null,
     claimLimit: maxCopies(room?.decks ?? 1),
     legal: t.phase === PHASE.PLAY ? legalActions(asEngineState(room), me) : [],
     phase: t.phase ?? PHASE.PLAY,
@@ -113,7 +128,103 @@ export function viewOf(room, me) {
 }
 
 const seatOf = (room, uid) => Math.max(0, (room.order ?? []).indexOf(uid))
-const nextSeat = (room) => ((room.table?.seat ?? 0) + 1) % Math.max(1, (room.order ?? []).length)
+const outOf = (room) => listOf(room?.table?.finished)
+const activeOf = (room) => (room?.order ?? []).filter((uid) => !outOf(room).includes(uid))
+
+/** The next seat still in the game. Players who have finished are skipped. */
+function nextSeat(room, from = room?.table?.seat ?? 0) {
+  const order = room?.order ?? []
+  const done = outOf(room)
+  const n = order.length
+  if (!n) return 0
+  for (let step = 1; step <= n; step++) {
+    const seat = (from + step) % n
+    if (!done.includes(order[seat])) return seat
+  }
+  return from
+}
+
+/**
+ * A player has emptied their hand for good: they take the next place and sit
+ * out, and the rest play on. When only one is left holding cards the game is
+ * over and that player comes last.
+ */
+function goOutPatch(room, uid, { at = 0, key, table }) {
+  const t = table ?? room.table
+  const finished = [...listOf(t.finished), uid]
+  const left = (room.order ?? []).filter((u) => !finished.includes(u))
+  const over = left.length <= 1
+
+  const patch = {
+    table: {
+      ...t,
+      finished,
+      pendingWin: null,
+      lastPlay: null,
+      passStreak: 0,
+      rank: over ? null : t.rank,
+      endVote: null,
+      // Step past the player who has just left the table.
+      seat: over ? t.seat : nextSeat({ ...room, table: { ...t, finished } }, seatOf(room, uid)),
+    },
+    play: null,
+    [`history/${key('h')}`]: { type: 'out', uid, place: finished.length, at },
+  }
+  if (over) {
+    patch['meta/status'] = 'done'
+    patch[`history/${key('h2')}`] = { type: 'game-over', last: left[0] ?? null, at: at + 1 }
+  }
+  return patch
+}
+
+/** Offer to stop here. Only with exactly two left, and only the other agrees. */
+export function proposeEndPatch(room, { me, at = 0, key }) {
+  if (room?.status !== 'playing') throw new BluffError('not-playing', 'The game is not running.')
+  const t = room.table
+  if (t.endVote) throw new BluffError('vote-open', 'There is already an offer on the table.')
+  if (outOf(room).includes(me)) throw new BluffError('already-out', 'You have finished.')
+  if (activeOf(room).length !== 2) {
+    throw new BluffError('cannot-propose', 'Ending early needs exactly two players left.')
+  }
+  return {
+    'table/endVote': { by: me, at },
+    [`history/${key('h')}`]: { type: 'end-proposed', uid: me, at },
+  }
+}
+
+/** The other player answers. Agreeing settles the places by who holds least. */
+export function answerEndPatch(room, { me, accept, at = 0, key }) {
+  const t = room.table
+  if (!t.endVote) throw new BluffError('no-vote', 'Nobody has offered to end the game.')
+  if (t.endVote.by === me || outOf(room).includes(me)) {
+    throw new BluffError('not-yours', 'That is not yours to answer.')
+  }
+  if (!accept) {
+    return {
+      'table/endVote': null,
+      [`history/${key('h')}`]: { type: 'end-declined', uid: me, at },
+    }
+  }
+
+  const counts = room.players ?? {}
+  const left = activeOf(room).sort(
+    (a, b) => (counts[a]?.cards ?? 0) - (counts[b]?.cards ?? 0) || seatOf(room, a) - seatOf(room, b),
+  )
+  return {
+    'meta/status': 'done',
+    table: {
+      ...t,
+      endVote: null,
+      finished: [...listOf(t.finished), left[0]],
+      rank: null,
+      lastPlay: null,
+      passStreak: 0,
+    },
+    play: null,
+    [`history/${key('h')}`]: { type: 'end-agreed', uid: me, at },
+    [`history/${key('h2')}`]: { type: 'game-over', last: left[1] ?? null, agreed: true, at: at + 1 },
+  }
+}
 
 function requireTurn(room, me) {
   const order = room.order ?? []
@@ -246,42 +357,44 @@ export function passPatch(room, { me, at = 0, key }) {
   requireTurn(room, me)
   const t = room.table
 
-  // Letting a final card stand is how somebody wins.
+  // Letting a final card stand is how somebody takes their place.
   if (t.pendingWin) {
-    return {
-      'meta/status': 'done',
-      table: { ...t, winner: t.pendingWin, pendingWin: null, lastPlay: null, phase: PHASE.PLAY },
-      play: null,
-      [`history/${key('h')}`]: { type: 'win-unchallenged', uid: t.pendingWin, at },
-    }
+    return goOutPatch(room, t.pendingWin, {
+      at,
+      key,
+      table: { ...t, rank: null, phase: PHASE.PLAY },
+    })
   }
 
   if (!t.rank) throw new BluffError('must-open', 'You are opening the rank — play at least one card.')
 
   const streak = (t.passStreak ?? 0) + 1
   const entry = { type: 'pass', uid: me, rank: t.rank, at }
+  const active = activeOf(room).length
 
-  // A rank ends only on an unbroken run right round the table. The pile is
-  // not revealed and not collected — it simply stays where it is.
-  if (streak >= (room.order ?? []).length) {
+  // A rank ends on an unbroken run right round the table. Nobody wanted the
+  // pile and nobody was caught, so it is swept off: those cards leave the
+  // game face-down and the next rank starts on a clean table.
+  if (streak >= active) {
+    const swept = t.pileCount ?? 0
+    const starter =
+      t.lastSubmitter && !outOf(room).includes(t.lastSubmitter) ? t.lastSubmitter : me
     return {
       table: {
         ...t,
         rank: null,
         passStreak: 0,
         lastPlay: null,
-        seat: seatOf(room, t.lastSubmitter ?? me),
+        pileCount: 0,
+        discarded: (t.discarded ?? 0) + swept,
+        seat: seatOf(room, starter),
         phase: PHASE.PLAY,
       },
+      pile: null,
       play: null,
       reveal: null,
       [`history/${key('h')}`]: entry,
-      [`history/${key('h2')}`]: {
-        type: 'rank-ended',
-        rank: t.rank,
-        starter: t.lastSubmitter ?? me,
-        at: at + 1,
-      },
+      [`history/${key('h2')}`]: { type: 'rank-ended', rank: t.rank, starter, swept, at: at + 1 },
     }
   }
 
@@ -298,9 +411,21 @@ export function passPatch(room, { me, at = 0, key }) {
 // Challenging, in three steps
 // ---------------------------------------------------------------------------
 
-/** Step one: say it out loud. This is what unseals `play` for everybody. */
+/**
+ * Step one: say it out loud. This is what unseals `play` for everybody.
+ *
+ * Any player but the claimant may do this, on their turn or not. Two people
+ * reaching for it at the same moment is settled by the transport, which sets
+ * the phase with a compare-and-set and tells the slower one they were beaten.
+ */
 export function challengePatch(room, { me }) {
-  requireTurn(room, me)
+  if (room?.status !== 'playing') throw new BluffError('not-playing', 'The game is not running.')
+  if ((room.table?.phase ?? PHASE.PLAY) !== PHASE.PLAY) {
+    throw new BluffError('already-called', 'Somebody has already called it.')
+  }
+  if (room.table?.lastPlay?.uid === me) {
+    throw new BluffError('not-your-own', 'You cannot challenge yourself.')
+  }
   if (!canChallenge(asEngineState(room), me)) {
     throw new BluffError('nothing-to-call', 'There is no fresh play to challenge.')
   }
@@ -367,32 +492,45 @@ export function collectPatch(room, { me, pileNode, at = 0 }) {
   const accused = reveal.accused
   const bluffing = Boolean(reveal.bluffing)
 
-  // An honest last card wins even though the challenger has just been handed
-  // the pile for doubting it.
-  const wins = !bluffing && t.pendingWin && t.pendingWin === accused
+  // An honest last card takes its place even though the challenger has just
+  // been handed the pile for doubting it.
+  const places = !bluffing && t.pendingWin && t.pendingWin === accused
+
+  const settled = {
+    ...t,
+    rank: null,
+    passStreak: 0,
+    lastPlay: null,
+    pendingWin: null,
+    pileCount: 0,
+    collector: null,
+    challenger: null,
+    phase: PHASE.PLAY,
+    // Whoever was right opens the next rank.
+    seat: seatOf(room, bluffing ? reveal.challenger : accused),
+  }
 
   const patch = {
     [handPath(room, me)]: hand,
     [`players/${me}/cards`]: hand.length,
     pile: null,
     play: null,
-    table: {
-      ...t,
-      rank: null,
-      passStreak: 0,
-      lastPlay: null,
-      pendingWin: null,
-      pileCount: 0,
-      collector: null,
-      challenger: null,
-      phase: PHASE.PLAY,
-      // Whoever was right opens the next rank.
-      seat: seatOf(room, bluffing ? reveal.challenger : accused),
-      winner: wins ? accused : (t.winner ?? null),
-    },
+    table: settled,
   }
-  if (wins) patch['meta/status'] = 'done'
+
+  if (places) {
+    // The pick-up and the place land in one write, so no device ever sees a
+    // half-settled table.
+    const out = goOutPatch(room, accused, { at, key: keyFor(at), table: settled })
+    return { ...patch, ...out, [handPath(room, me)]: hand, [`players/${me}/cards`]: hand.length }
+  }
   return patch
+}
+
+/** collectPatch has no key generator of its own; these only need to be unique. */
+function keyFor(at) {
+  let n = 0
+  return (salt = '') => `c${at}-${n++}${salt}`
 }
 
 /** Bots keep their cards where the host can reach them; people do not. */

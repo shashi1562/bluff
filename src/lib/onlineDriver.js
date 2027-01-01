@@ -1,5 +1,6 @@
 import {
   PHASE,
+  answerEndPatch,
   collectPatch,
   listOf,
   playPatch,
@@ -46,6 +47,17 @@ export function nextStep(room, me) {
     return null
   }
 
+  // An offer to end the game stops everything, and it is answered by the
+  // other player rather than by whoever happens to be on turn.
+  if (t.endVote) {
+    const done = listOf(t.finished)
+    const answerer = (room.order ?? []).find(
+      (uid) => uid !== t.endVote.by && !done.includes(uid),
+    )
+    if (room.hostId === me && players[answerer]?.bot) return 'bot-vote'
+    return null
+  }
+
   const turn = (room.order ?? [])[t.seat ?? 0]
   if (room.hostId === me && players[turn]?.bot) return 'bot'
   return null
@@ -82,8 +94,13 @@ export async function runStep(step, room, me, io) {
     return
   }
 
-  if (step === 'bot') {
-    const uid = (room.order ?? [])[t.seat ?? 0]
+  if (step === 'bot' || step === 'bot-vote') {
+    const done = listOf(t.finished)
+    const uid =
+      step === 'bot-vote'
+        ? (room.order ?? []).find((u) => u !== t.endVote?.by && !done.includes(u))
+        : (room.order ?? [])[t.seat ?? 0]
+    if (!uid) return
     const profile = room.players?.[uid] ?? {}
     const hand = listOf(await io.read(`botHands/${uid}`))
     // The bot is handed exactly what a person gets: its own cards, and the
@@ -99,6 +116,15 @@ export async function runStep(step, room, me, io) {
       io.update(passPatch(botRoom, { me: uid, at: now, key: io.key }))
     } else if (move.type === 'challenge') {
       io.update({ 'table/phase': PHASE.REVEAL, 'table/challenger': uid })
+    } else if (move.type === 'accept-end' || move.type === 'decline-end') {
+      io.update(
+        answerEndPatch(botRoom, {
+          me: uid,
+          accept: move.type === 'accept-end',
+          at: now,
+          key: io.key,
+        }),
+      )
     }
   }
 }

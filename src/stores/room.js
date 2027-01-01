@@ -4,9 +4,11 @@ import { createMockServer, createMockTransport } from '../lib/mockTransport.js'
 import { nextStep, runStep } from '../lib/onlineDriver.js'
 import {
   PHASE,
+  answerEndPatch,
   challengePatch,
   passPatch,
   playPatch,
+  proposeEndPatch,
   viewOf,
 } from '../lib/onlineRoom.js'
 import { MAX_PLAYERS, MIN_PLAYERS, isValidRoomCode, normaliseRoomCode } from '../lib/room.js'
@@ -60,6 +62,15 @@ export const useRoomStore = defineStore('room', () => {
   const hand = computed(() => (view.value ? sortHand(view.value.hand) : []))
   const myTurn = computed(() => Boolean(view.value) && view.value.turnUid === me.value)
   const revealing = computed(() => Boolean(room.value?.reveal) && revealUntil.value > 0)
+  const spectating = computed(() => Boolean(view.value?.spectating))
+  const endVote = computed(() => view.value?.endVote ?? null)
+  const canEnd = computed(
+    () =>
+      view.value?.status === 'playing' &&
+      !view.value.endVote &&
+      !view.value.spectating &&
+      view.value.activeCount === 2,
+  )
 
   /** Names and bot flags, keyed by uid — what the table UI reads. */
   const seats = computed(() => {
@@ -104,13 +115,19 @@ export const useRoomStore = defineStore('room', () => {
   )
   const totalCards = computed(() => decks.value * 52)
 
+  /** Places in the order they were earned, then whoever holds least. */
   const table = computed(() => {
     const v = view.value
     if (!v) return []
-    return v.order
-      .map((uid, seat) => ({ uid, seat, cards: v.counts[uid] ?? 0, winner: uid === v.winner }))
-      .sort((a, b) => Number(b.winner) - Number(a.winner) || a.cards - b.cards || a.seat - b.seat)
-      .map((p, i) => ({ ...p, place: i + 1 }))
+    const done = v.finished ?? []
+    const rest = v.order
+      .filter((uid) => !done.includes(uid))
+      .map((uid) => ({ uid, seat: v.order.indexOf(uid), cards: v.counts[uid] ?? 0 }))
+      .sort((a, b) => a.cards - b.cards || a.seat - b.seat)
+    return [
+      ...done.map((uid) => ({ uid, seat: v.order.indexOf(uid), cards: v.counts[uid] ?? 0, out: true })),
+      ...rest.map((p) => ({ ...p, out: false })),
+    ].map((p, i) => ({ ...p, place: i + 1, winner: i === 0 }))
   })
 
   // --- setup ---------------------------------------------------------------
@@ -233,6 +250,14 @@ export const useRoomStore = defineStore('room', () => {
     const t = room.value?.table
     const uid = room.value?.order?.[t?.seat ?? 0]
     return room.value?.players?.[uid]?.difficulty ?? 'medium'
+  }
+
+  /** The table is dealt again into the same room, for another game. */
+  async function playAgain() {
+    if (!isHost.value) return
+    selected.value = []
+    seenReveal = 0
+    await start()
   }
 
   async function create() {
@@ -395,8 +420,33 @@ export const useRoomStore = defineStore('room', () => {
       sound: sfx.maybe,
     })
 
-  const callBluff = () =>
-    send(() => challengePatch(room.value, { me: me.value }), { sound: sfx.tick })
+  /**
+   * Call the last claim a bluff. Anyone but the claimant may, turn or no
+   * turn, so the transport settles the race rather than this function.
+   */
+  async function callBluff() {
+    if (!room.value || busy.value || revealing.value) return
+    busy.value = true
+    try {
+      // Throws if there is nothing to call, or if we are the claimant.
+      challengePatch(room.value, { me: me.value })
+      const won = await io.claimChallenge(me.value)
+      if (!won) return say('Somebody called it first.')
+      sfx.tick()
+    } catch (e) {
+      say(e.message)
+    } finally {
+      busy.value = false
+    }
+  }
+
+  const proposeEnd = () =>
+    send(() => proposeEndPatch(room.value, { me: me.value, at: Date.now(), key: io.key }))
+
+  const answerEnd = (accept) =>
+    send(() =>
+      answerEndPatch(room.value, { me: me.value, accept, at: Date.now(), key: io.key }),
+    )
 
   async function sendChat(text) {
     if (!io) return
@@ -436,6 +486,9 @@ export const useRoomStore = defineStore('room', () => {
     hand,
     myTurn,
     revealing,
+    spectating,
+    endVote,
+    canEnd,
     seats,
     opponents,
     canPlay,
@@ -451,6 +504,7 @@ export const useRoomStore = defineStore('room', () => {
     removePlayer,
     setDecks,
     start,
+    playAgain,
     leave,
     teardown,
     toggleCard,
@@ -458,6 +512,8 @@ export const useRoomStore = defineStore('room', () => {
     playSelected,
     passTurn,
     callBluff,
+    proposeEnd,
+    answerEnd,
     sendChat,
     openChat,
     MIN_PLAYERS,

@@ -140,6 +140,23 @@ export function decide(view, { difficulty = 'medium', rng = Math.random } = {}) 
   if (!view || !view.legal?.length) return null
   const diff = DIFFICULTIES.includes(difficulty) ? difficulty : 'medium'
 
+  // Somebody has offered to stop with two players left. Agreeing settles the
+  // places by who holds least, so take the deal when we are the one holding
+  // least and play on when we are not.
+  if (view.legal.includes('accept-end')) {
+    const mine = view.hand.length
+    const theirs = Math.min(
+      ...view.order
+        .filter((uid) => uid !== view.me && !view.finished.includes(uid))
+        .map((uid) => view.counts[uid] ?? 0),
+    )
+    if (mine < theirs) return { type: 'accept-end' }
+    if (mine === theirs) return { type: rng() < 0.5 ? 'accept-end' : 'decline-end' }
+    // Behind, but an easy bot cannot always be bothered to grind it out.
+    if (diff === 'easy' && rng() < 0.4) return { type: 'accept-end' }
+    return { type: 'decline-end' }
+  }
+
   if (wantsChallenge(view, diff, rng)) return { type: 'challenge' }
 
   // A final card is on the table and we have decided not to call it.

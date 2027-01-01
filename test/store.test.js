@@ -113,6 +113,71 @@ describe('the game store', () => {
     expect(s.state.status).toBe('playing')
   })
 
+  it('offers the bluff call when it is somebody else\u2019s turn', () => {
+    const s = useBluffStore()
+    s.init()
+    s.settings.bots = 3
+    s.start()
+
+    // A bot two seats away has just claimed something; we are not on turn.
+    const others = s.state.order.filter((u) => u !== s.me)
+    const claimer = others[0]
+    const far = s.state.order.indexOf(others[1])
+    s.state = {
+      ...s.state,
+      seat: far,
+      rank: '9',
+      lastPlay: { uid: claimer, seat: 0, rank: '9', count: 2, cardIds: [] },
+      lastSubmitter: claimer,
+    }
+
+    expect(s.myTurn).toBe(false)
+    expect(s.view.legal).toEqual(['challenge'])
+    s.callBluff()
+    expect(s.error).toBe('')
+    expect(s.state.reveal).toBeTruthy()
+    expect(s.state.reveal.challenger).toBe(s.me)
+  })
+
+  it('refuses a second call once the first has landed', () => {
+    const s = useBluffStore()
+    s.init()
+    s.settings.bots = 3
+    s.start()
+    const claimer = s.state.order.find((u) => u !== s.me)
+    s.state = {
+      ...s.state,
+      rank: '9',
+      lastPlay: { uid: claimer, seat: 0, rank: '9', count: 1, cardIds: [] },
+      lastSubmitter: claimer,
+    }
+    s.callBluff()
+    expect(s.state.reveal).toBeTruthy()
+    // The claim is resolved and gone, so there is nothing left to call.
+    expect(s.view.legal).not.toContain('challenge')
+  })
+
+  it('clears the table when a rank dies of passes', () => {
+    const s = useBluffStore()
+    s.init()
+    s.settings.bots = 3
+    s.start()
+    const mySeat = s.state.order.indexOf(s.me)
+    s.state = {
+      ...s.state,
+      seat: mySeat,
+      rank: '4',
+      pile: [{ id: 'x1', rank: '4', suit: 'S' }, { id: 'x2', rank: '9', suit: 'H' }],
+      passStreak: 3,
+      lastSubmitter: s.state.order[0],
+      lastPlay: null,
+    }
+    s.passTurn()
+    expect(s.state.pile).toHaveLength(0)
+    expect(s.state.discarded).toBe(2)
+    expect(s.state.rank).toBe(null)
+  })
+
   it('plays a whole game through to a winner', () => {
     const s = useBluffStore()
     s.init()
@@ -124,11 +189,11 @@ describe('the game store', () => {
 
     expect(s.phase).toBe('over')
     expect(s.state.status).toBe('finished')
-    expect(s.state.winner).toBeTruthy()
-    expect(s.state.hands[s.state.winner]).toHaveLength(0)
+    expect(s.state.finished.length).toBe(s.state.order.length - 1)
+    expect(s.state.hands[s.state.finished[0]]).toHaveLength(0)
     // Every card is still accounted for at the end.
     const held = Object.values(s.state.hands).reduce((n, h) => n + h.length, 0)
-    expect(held + s.state.pile.length).toBe(52)
+    expect(held + s.state.pile.length + (s.state.discarded ?? 0)).toBe(52)
   })
 
   it('remembers settings between sessions', () => {
@@ -184,6 +249,43 @@ describe('the screens render', () => {
     wrapper.unmount()
   })
 
+  it('puts a finished player in the stands, with no hand', async () => {
+    useShellStore().mode = 'local'
+    const wrapper = mount(App)
+    const s = useBluffStore()
+    s.settings.bots = 3
+    s.start()
+    // We went out first; the bots play on for second.
+    s.state = { ...s.state, finished: [s.me], hands: { ...s.state.hands, [s.me]: [] } }
+    await wrapper.vm.$nextTick()
+
+    expect(s.spectating).toBe(true)
+    expect(wrapper.text()).toContain('You finished 1st')
+    expect(wrapper.text()).toContain('still playing for the next place')
+    expect(wrapper.text()).not.toContain('Your hand')
+    wrapper.unmount()
+  })
+
+  it('asks the last two to agree before ending early', async () => {
+    useShellStore().mode = 'local'
+    const wrapper = mount(App)
+    const s = useBluffStore()
+    s.settings.bots = 3
+    s.start()
+
+    const [a, b] = s.state.order.filter((u) => u !== s.me).slice(0, 2)
+    s.state = { ...s.state, finished: [a, b] } // two of the bots are out
+    await wrapper.vm.$nextTick()
+    expect(s.canEnd).toBe(true)
+    expect(wrapper.text()).toContain('offer to end it here')
+
+    s.proposeEnd()
+    await wrapper.vm.$nextTick()
+    expect(s.endVote.by).toBe(s.me)
+    expect(wrapper.text()).toContain('Waiting for them to answer')
+    wrapper.unmount()
+  })
+
   it('renders the winner screen with the final standings', async () => {
     useShellStore().mode = 'local'
     const wrapper = mount(App)
@@ -194,7 +296,11 @@ describe('the screens render', () => {
 
     expect(s.phase).toBe('over')
     expect(wrapper.text()).toMatch(/win/i)
-    expect(wrapper.text()).toContain('Final standings')
+    expect(wrapper.text()).toContain('Final places')
+    // Every seat gets a place, not just the first one out.
+    expect(wrapper.text()).toContain('1st')
+    expect(wrapper.text()).toContain('4th')
+    expect(wrapper.text()).toContain('left holding')
     wrapper.unmount()
   })
 })

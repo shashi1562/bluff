@@ -107,7 +107,7 @@ describe('the online room store', () => {
     expect(room.view.counts[room.view.winner]).toBe(0)
     // Every card is still on the table somewhere.
     const held = room.order.reduce((n, u) => n + room.view.counts[u], 0)
-    expect(held + room.view.pileCount).toBe(52)
+    expect(held + room.view.pileCount + room.view.discarded).toBe(52)
   })
 
   it('leaves cleanly and forgets the room', async () => {

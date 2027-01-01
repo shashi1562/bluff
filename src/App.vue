@@ -36,7 +36,7 @@ const viewProps = computed(() => {
   if (phase.value === 'over') {
     return {
       source: store.value,
-      againLabel: online.value && !room.isHost ? 'Back to the room' : 'Play again',
+      againLabel: online.value && !room.isHost ? 'Back to the room' : 'Start a new game',
       backLabel: online.value ? 'Leave the room' : 'Change the table',
     }
   }
@@ -53,7 +53,7 @@ function again() {
   // Online, "play again" means dealing the same room a fresh hand; the host
   // is the only one who can, so everyone else goes back to the lobby.
   if (!online.value) return bluff.start()
-  if (room.isHost) return room.start()
+  if (room.isHost) return room.playAgain()
   room.phase = 'lobby'
 }
 

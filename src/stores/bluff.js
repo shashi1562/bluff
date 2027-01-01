@@ -4,7 +4,10 @@ import {
   MAX_PLAYERS,
   MIN_PLAYERS,
   STATUS,
+  activeUid,
+  activePlayers,
   applyAction,
+  canProposeEnd,
   createGame,
   publicView,
   standings,
@@ -49,10 +52,13 @@ export const useBluffStore = defineStore('bluff', () => {
   const hand = computed(() => (view.value ? sortHand(view.value.hand) : []))
   const myTurn = computed(() => view.value?.turnUid === me.value)
   const revealing = computed(() => Boolean(view.value?.reveal) && revealUntil.value > 0)
+  const spectating = computed(() => Boolean(view.value?.spectating))
+  const endVote = computed(() => view.value?.endVote ?? null)
+  const canEnd = computed(() => Boolean(state.value) && canProposeEnd(state.value, me.value))
   const opponents = computed(() =>
     (view.value?.order ?? []).filter((uid) => uid !== me.value).map(profileOf),
   )
-  const table = computed(() => standings(state.value ?? { order: [] }))
+  const table = computed(() => standings(state.value ?? { order: [], finished: [] }))
 
   /** The rank being played, or the one the player is choosing to open with. */
   const activeRank = computed(() => view.value?.rank ?? claimRank.value)
@@ -212,6 +218,8 @@ export const useBluffStore = defineStore('bluff', () => {
     act({ type: 'play', cardIds: [...selected.value], rank: activeRank.value })
   const passTurn = () => act({ type: 'pass' })
   const callBluff = () => act({ type: 'challenge' })
+  const proposeEnd = () => act({ type: 'propose-end' })
+  const answerEnd = (accept) => act({ type: accept ? 'accept-end' : 'decline-end' })
 
   // --- sound and the reveal pause -----------------------------------------
 
@@ -258,7 +266,12 @@ export const useBluffStore = defineStore('bluff', () => {
       return
     }
 
-    const turn = s.order[s.seat]
+    // An offer to end the game stops everything, and it is answered by the
+    // other player rather than by whoever is on turn.
+    const voter = s.endVote
+      ? (activePlayers(s).find((u) => u !== s.endVote.by) ?? null)
+      : null
+    const turn = voter ?? s.order[s.seat]
     if (!seats[turn]?.bot) {
       busy.value = false
       return
@@ -269,6 +282,10 @@ export const useBluffStore = defineStore('bluff', () => {
     timer = setTimeout(() => {
       const current = state.value
       if (!current || current.status !== STATUS.PLAYING) return
+      // Anyone may call a bluff without waiting for their turn, so the table
+      // can move under a bot while it is thinking. If it has, think again
+      // rather than playing into a position that no longer exists.
+      if (activeUid(current) !== turn) return nudge()
       const botView = publicView(current, turn)
       const move = decide(botView, { difficulty })
       if (!move) {
@@ -297,6 +314,9 @@ export const useBluffStore = defineStore('bluff', () => {
     activeRank,
     myTurn,
     revealing,
+    spectating,
+    endVote,
+    canEnd,
     opponents,
     table,
     busy,
@@ -316,6 +336,8 @@ export const useBluffStore = defineStore('bluff', () => {
     playSelected,
     passTurn,
     callBluff,
+    proposeEnd,
+    answerEnd,
     profileOf,
   }
 })

@@ -320,6 +320,24 @@ export function createFirebaseTransport() {
       await update(at(''), patch)
     },
 
+    /**
+     * Claim the challenge with a compare-and-set on `table`.
+     *
+     * Everyone at the table can see a claim and anyone may call it, so two
+     * phones tapping together is ordinary rather than exotic. The transaction
+     * aborts for the slower one — it finds the phase already moved — and the
+     * store tells them they were beaten instead of resolving the same claim
+     * twice.
+     */
+    async claimChallenge(who) {
+      const res = await runTransaction(at('table'), (cur) => {
+        if (!cur || (cur.phase ?? 'play') !== 'play') return undefined
+        if (!cur.lastPlay || cur.lastPlay.uid === who) return undefined
+        return { ...cur, phase: 'reveal', challenger: who }
+      })
+      return res.committed
+    },
+
     async sendChat(text, name) {
       const msg = chatMessage({ uid: me, name: name ?? mirror.players?.[me]?.name, text, at: Date.now() })
       if (msg) await set(at(`chat/${this.key('c')}`), msg)

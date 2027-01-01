@@ -11,6 +11,11 @@ import { buildDeck, deal, findStarter, isRank, maxCopies, shuffle } from './card
  *
  * Nothing in here decides what a player is allowed to *see*. That is
  * `publicView` at the bottom, plus the database rules.
+ *
+ * The game does not stop at the first empty hand. Whoever empties first takes
+ * first place and sits out; everybody still holding cards plays on for second,
+ * and so on, until one player is left holding everything. That last player is
+ * the only loser, which is the point.
  */
 
 export class BluffError extends Error {
@@ -21,11 +26,9 @@ export class BluffError extends Error {
   }
 }
 
-/** The state machine from the spec. `status` is one of these. */
 export const STATUS = {
   DEALING: 'dealing',
   PLAYING: 'playing',
-  CHALLENGE: 'challenge', // a reveal is on screen; resolved in the same action
   FINISHED: 'finished',
 }
 
@@ -36,12 +39,6 @@ export const MAX_PLAYERS = 8
 // Opening the game
 // ---------------------------------------------------------------------------
 
-/**
- * Shuffle the chosen decks, deal them out and seat the Ace of Spades first.
- *
- * `rng` is injected so tests can pin a deal; live play passes Math.random on
- * the host, inside the transaction that writes the room.
- */
 export function createGame({ order = [], decks = 1, rng = Math.random } = {}) {
   if (order.length < MIN_PLAYERS) {
     throw new BluffError('too-few', `Bluff needs at least ${MIN_PLAYERS} players.`)
@@ -59,19 +56,20 @@ export function createGame({ order = [], decks = 1, rng = Math.random } = {}) {
     order: [...order],
     hands,
     pile: [],
-    // null means the seat on turn is opening a fresh rank and may name any.
     rank: null,
     seat: order.indexOf(starter),
-    // The only play that can be challenged. Cleared by any other action, so
-    // an older submission can never be challenged after the fact.
     lastPlay: null,
     passStreak: 0,
     lastSubmitter: null,
-    // Set when somebody plays their last card; they win unless the next
-    // player challenges and catches them out.
     pendingWin: null,
     reveal: null,
-    winner: null,
+    // Players who have emptied their hands, in the order they did it. First
+    // in the list is first place.
+    finished: [],
+    // When two are left, either may offer to call it a draw-ish finish; the
+    // other has to agree.
+    endVote: null,
+    discarded: 0,
     startedBy: starter,
     history: [],
   }
@@ -81,6 +79,13 @@ export function createGame({ order = [], decks = 1, rng = Math.random } = {}) {
 // Reading the state
 // ---------------------------------------------------------------------------
 
+export const isOut = (state, uid) => (state?.finished ?? []).includes(uid)
+
+/** Everyone still holding cards and still taking turns. */
+export function activePlayers(state) {
+  return (state?.order ?? []).filter((uid) => !isOut(state, uid))
+}
+
 export function activeUid(state) {
   return state?.order?.[state?.seat] ?? null
 }
@@ -89,9 +94,16 @@ export function seatOf(state, uid) {
   return state?.order?.indexOf(uid) ?? -1
 }
 
+/** The next seat that is still in the game. Players who are out are skipped. */
 export function nextSeat(state, from = state?.seat ?? 0) {
-  const n = state?.order?.length ?? 0
-  return n ? (from + 1) % n : 0
+  const order = state?.order ?? []
+  const n = order.length
+  if (!n) return 0
+  for (let step = 1; step <= n; step++) {
+    const seat = (from + step) % n
+    if (!isOut(state, order[seat])) return seat
+  }
+  return from
 }
 
 export function handOf(state, uid) {
@@ -102,7 +114,6 @@ export function cardCount(state, uid) {
   return handOf(state, uid).length
 }
 
-/** Card counts for every seat — public information, safe for every client. */
 export function cardCounts(state) {
   const out = {}
   for (const uid of state?.order ?? []) out[uid] = cardCount(state, uid)
@@ -112,58 +123,150 @@ export function cardCounts(state) {
 /**
  * Can this player challenge right now?
  *
- * Only the immediate next player, only against the latest submission, and
- * only before they take any other action. `lastPlay` being cleared by every
- * other action is what enforces the last of those.
+ * Anyone still in the game may call a claim — you do not have to wait for your
+ * turn — except the player who made it. What you cannot do is call an old one:
+ * `lastPlay` is cleared by every other action, so the window is open only
+ * between a claim and whatever happens next. Two people reaching for it at
+ * once is settled by whoever gets there first; `challenge` refuses the second.
  */
 export function canChallenge(state, uid) {
   if (!state || state.status !== STATUS.PLAYING) return false
   if (!state.lastPlay) return false
-  if (activeUid(state) !== uid) return false
+  if (!(state.order ?? []).includes(uid)) return false
+  if (isOut(state, uid)) return false // finished players only watch
   return state.lastPlay.uid !== uid
 }
 
-/**
- * What this player may do right now. The UI reads this rather than
- * re-deriving the rules, so the buttons and the engine can never disagree.
- */
+/** Is an end-of-game vote open, and is this player the one who must answer? */
+export function mustAnswerEndVote(state, uid) {
+  const vote = state?.endVote
+  return Boolean(vote) && vote.by !== uid && !isOut(state, uid)
+}
+
+/** Only with exactly two left does ending early make sense. */
+export function canProposeEnd(state, uid) {
+  if (!state || state.status !== STATUS.PLAYING) return false
+  if (state.endVote) return false
+  if (isOut(state, uid)) return false
+  return activePlayers(state).length === 2
+}
+
 export function legalActions(state, uid) {
-  if (!state || state.status !== STATUS.PLAYING || activeUid(state) !== uid) return []
+  if (!state || state.status !== STATUS.PLAYING) return []
+  if (isOut(state, uid)) return [] // first place earns a seat in the stands
+
+  // Everything stops for a vote on ending the game.
+  if (state.endVote) return mustAnswerEndVote(state, uid) ? ['accept-end', 'decline-end'] : []
+
   const out = []
-  // A final card on the table freezes everything but the challenge window:
-  // the next player may only call it or let it stand.
+  if (canChallenge(state, uid)) out.push('challenge')
+  if (activeUid(state) !== uid) return out
+
   if (state.pendingWin) {
-    if (canChallenge(state, uid)) out.push('challenge')
     out.push('pass')
     return out
   }
   out.push('play')
-  if (canChallenge(state, uid)) out.push('challenge')
-  // Opening a rank is a play, not something you can duck out of; passing
-  // only exists once a rank is running.
   if (state.rank) out.push('pass')
   return out
 }
 
-/** The most anyone may claim: four of a rank per deck in play. */
 export function claimLimit(state) {
   return maxCopies(state?.decks ?? 1)
+}
+
+// ---------------------------------------------------------------------------
+// Going out, and the end of the game
+// ---------------------------------------------------------------------------
+
+/**
+ * A player has emptied their hand for good. They take the next place and sit
+ * out; the rest play on. When only one is left holding cards the game is over
+ * and that player comes last.
+ */
+function goOut(state, uid, at = 0) {
+  const finished = [...state.finished, uid]
+  const next = { ...state, finished, pendingWin: null }
+  const left = (state.order ?? []).filter((u) => !finished.includes(u))
+  const place = finished.length
+
+  const history = [...state.history, { type: 'out', uid, place, at }]
+
+  if (left.length <= 1) {
+    return {
+      ...next,
+      status: STATUS.FINISHED,
+      rank: null,
+      lastPlay: null,
+      passStreak: 0,
+      endVote: null,
+      history: [...history, { type: 'game-over', last: left[0] ?? null, at }],
+    }
+  }
+
+  // The turn moves past whoever just left the table.
+  return { ...next, seat: nextSeat(next, seatOf(state, uid)), history }
+}
+
+/** Offer to stop here. Only when two are left, and only the other can accept. */
+export function proposeEnd(state, { by, at = 0 }) {
+  requirePlaying(state)
+  if (!canProposeEnd(state, by)) {
+    throw new BluffError('cannot-propose', 'Ending early needs exactly two players left.')
+  }
+  return {
+    ...state,
+    endVote: { by, at },
+    history: [...state.history, { type: 'end-proposed', uid: by, at }],
+  }
+}
+
+/**
+ * The other player answers. Agreeing ends it there and the places are settled
+ * by who is holding least; refusing puts everyone back where they were.
+ */
+export function answerEnd(state, { by, accept, at = 0 }) {
+  requirePlaying(state)
+  if (!state.endVote) throw new BluffError('no-vote', 'Nobody has offered to end the game.')
+  if (!mustAnswerEndVote(state, by)) {
+    throw new BluffError('not-yours', 'That is not yours to answer.')
+  }
+  if (!accept) {
+    return {
+      ...state,
+      endVote: null,
+      history: [...state.history, { type: 'end-declined', uid: by, at }],
+    }
+  }
+
+  // Whoever is holding fewer cards takes the better place.
+  const left = activePlayers(state).sort(
+    (a, b) => cardCount(state, a) - cardCount(state, b) || seatOf(state, a) - seatOf(state, b),
+  )
+  return {
+    ...state,
+    status: STATUS.FINISHED,
+    endVote: null,
+    finished: [...state.finished, left[0]],
+    rank: null,
+    lastPlay: null,
+    passStreak: 0,
+    history: [
+      ...state.history,
+      { type: 'end-agreed', uid: by, at },
+      { type: 'game-over', last: left[1] ?? null, agreed: true, at },
+    ],
+  }
 }
 
 // ---------------------------------------------------------------------------
 // Playing cards
 // ---------------------------------------------------------------------------
 
-/**
- * Put one or more cards face-down and name a rank.
- *
- * The cards genuinely leave the hand and genuinely go into the pile — what
- * was claimed is recorded separately from what was played, and only the
- * engine holds both. That gap is the whole game.
- */
 export function play(state, { by, cardIds = [], rank, at = 0 }) {
   requirePlaying(state)
   requireTurn(state, by)
+  if (state.endVote) throw new BluffError('vote-open', 'Answer the offer to end the game first.')
   if (state.pendingWin) {
     throw new BluffError('final-card', 'Answer the last play first — challenge it or pass.')
   }
@@ -174,8 +277,6 @@ export function play(state, { by, cardIds = [], rank, at = 0 }) {
 
   const declared = state.rank ?? rank
   if (!isRank(declared)) throw new BluffError('bad-rank', 'Name a rank from Ace to King.')
-  // A rank already running cannot be changed mid-round, whatever the client
-  // sends. Only the seat opening a fresh rank gets to choose.
   if (state.rank && rank && rank !== state.rank) {
     throw new BluffError('rank-locked', `The rank is ${state.rank} until everyone passes.`)
   }
@@ -213,9 +314,9 @@ export function play(state, { by, cardIds = [], rank, at = 0 }) {
     pile: [...state.pile, ...played],
     rank: declared,
     lastPlay: { uid: by, seat: state.seat, rank: declared, count: played.length, cardIds: ids },
-    // Any submission at all breaks a run of passes.
     passStreak: 0,
     lastSubmitter: by,
+    // An empty hand is not a place yet: it has to survive the challenge window.
     pendingWin: emptied ? by : null,
     reveal: null,
     seat: nextSeat(state),
@@ -227,19 +328,19 @@ export function play(state, { by, cardIds = [], rank, at = 0 }) {
 // Passing
 // ---------------------------------------------------------------------------
 
-/**
- * Take no cards out of your hand and hand the turn on.
- *
- * A pass is never a claim about what you hold: a player may pass sitting on
- * four of the declared rank, and often should.
- */
 export function pass(state, { by, at = 0 }) {
   requirePlaying(state)
   requireTurn(state, by)
+  if (state.endVote) throw new BluffError('vote-open', 'Answer the offer to end the game first.')
 
-  // Letting a final card stand is how somebody wins.
+  // Letting a final card stand is how somebody takes their place.
   if (state.pendingWin) {
-    return finish(state, state.pendingWin, { type: 'win-unchallenged', uid: state.pendingWin, at })
+    const out = goOut(
+      { ...state, rank: null, lastPlay: null, passStreak: 0, reveal: null },
+      state.pendingWin,
+      at,
+    )
+    return out
   }
 
   if (!state.rank) {
@@ -248,26 +349,37 @@ export function pass(state, { by, at = 0 }) {
 
   const passStreak = state.passStreak + 1
   const entry = { type: 'pass', uid: by, seat: state.seat, rank: state.rank, at }
+  const active = activePlayers(state).length
 
-  // A rank ends only when every seat has passed in an unbroken run. The pile
-  // is not revealed and not collected — it simply stays on the table.
-  if (passStreak >= state.order.length) {
-    const starter = state.lastSubmitter ?? by
+  // A rank ends when everybody still in the game has passed in an unbroken
+  // run. Nobody wanted the pile and nobody was caught, so it is swept off:
+  // those cards leave the game face-down, which is what stops a long game
+  // growing for ever.
+  if (passStreak >= active) {
+    const starterUid = state.lastSubmitter && !isOut(state, state.lastSubmitter)
+      ? state.lastSubmitter
+      : by
+    const swept = state.pile.length
     return {
       ...state,
+      pile: [],
+      discarded: (state.discarded ?? 0) + swept,
       rank: null,
       passStreak: 0,
       lastPlay: null,
       reveal: null,
-      seat: Math.max(0, seatOf(state, starter)),
-      history: [...state.history, entry, { type: 'rank-ended', rank: state.rank, starter, at }],
+      seat: Math.max(0, seatOf(state, starterUid)),
+      history: [
+        ...state.history,
+        entry,
+        { type: 'rank-ended', rank: state.rank, starter: starterUid, swept, at },
+      ],
     }
   }
 
   return {
     ...state,
     passStreak,
-    // The window on the previous submission closes the moment anyone else acts.
     lastPlay: null,
     reveal: null,
     seat: nextSeat(state),
@@ -279,16 +391,11 @@ export function pass(state, { by, at = 0 }) {
 // Challenging
 // ---------------------------------------------------------------------------
 
-/**
- * Call the last play a bluff.
- *
- * Only the latest submission is turned over. Everything buried under it in
- * the pile stays face-down, however the challenge goes — the loser picks the
- * whole pile up without anyone else learning what was in it.
- */
 export function challenge(state, { by, at = 0 }) {
   requirePlaying(state)
-  requireTurn(state, by)
+  if (!(state.order ?? []).includes(by)) throw new BluffError('not-playing', 'You are not in this game.')
+  if (isOut(state, by)) throw new BluffError('already-out', 'You have finished — you are watching now.')
+  if (state.endVote) throw new BluffError('vote-open', 'Answer the offer to end the game first.')
   if (!state.lastPlay) {
     throw new BluffError('nothing-to-call', 'There is no fresh play to challenge.')
   }
@@ -324,50 +431,65 @@ export function challenge(state, { by, at = 0 }) {
     at,
   }
 
-  // A truthful final card wins the game even though the challenger has just
-  // been handed the pile for doubting it.
-  if (!bluffing && state.pendingWin === accused) {
-    return finish({ ...state, hands, pile: [], reveal }, accused, entry)
-  }
-
-  return {
+  const settled = {
     ...state,
     hands,
     pile: [],
     rank: null,
-    // Whoever was right opens the next rank.
-    seat: Math.max(0, seatOf(state, bluffing ? by : accused)),
     lastPlay: null,
     passStreak: 0,
     pendingWin: null,
     reveal,
     history: [...state.history, entry],
   }
-}
 
-// ---------------------------------------------------------------------------
-// Ending
-// ---------------------------------------------------------------------------
-
-function finish(state, winner, entry) {
-  return {
-    ...state,
-    status: STATUS.FINISHED,
-    winner,
-    rank: null,
-    lastPlay: null,
-    pendingWin: null,
-    passStreak: 0,
-    history: [...state.history, entry, { type: 'win', uid: winner, at: entry.at ?? 0 }],
+  // An honest last card takes its place even though the challenger has just
+  // been handed the pile for doubting it.
+  if (!bluffing && state.pendingWin === accused) {
+    return goOut(settled, accused, at)
   }
+
+  // Whoever was right opens the next rank.
+  const opener = bluffing ? by : accused
+  return { ...settled, seat: Math.max(0, seatOf(state, opener)) }
 }
 
-/** Final table: the winner, then everyone else by how little they were left holding. */
+// ---------------------------------------------------------------------------
+// Standings
+// ---------------------------------------------------------------------------
+
+/**
+ * Places in the order they were earned, then everyone still holding cards
+ * ranked by how little they have left.
+ */
 export function standings(state) {
-  return (state?.order ?? [])
-    .map((uid, seat) => ({ uid, seat, cards: cardCount(state, uid), winner: uid === state.winner }))
-    .sort((a, b) => Number(b.winner) - Number(a.winner) || a.cards - b.cards || a.seat - b.seat)
-    .map((p, i) => ({ ...p, place: i + 1 }))
+  const finished = state?.finished ?? []
+  const rest = (state?.order ?? [])
+    .filter((uid) => !finished.includes(uid))
+    .map((uid) => ({ uid, seat: seatOf(state, uid), cards: cardCount(state, uid) }))
+    .sort((a, b) => a.cards - b.cards || a.seat - b.seat)
+
+  return [
+    ...finished.map((uid) => ({
+      uid,
+      seat: seatOf(state, uid),
+      cards: cardCount(state, uid),
+      out: true,
+    })),
+    ...rest.map((p) => ({ ...p, out: false })),
+  ].map((p, i) => ({ ...p, place: i + 1, winner: i === 0 }))
+}
+
+/** The player left holding everything, once the game is over. */
+export function lastPlayer(state) {
+  if (state?.status !== STATUS.FINISHED) return null
+  const left = activePlayers(state)
+  return left.length === 1 ? left[0] : null
+}
+
+/** First place, which is what the win screen shouts about. */
+export function champion(state) {
+  return (state?.finished ?? [])[0] ?? null
 }
 
 // ---------------------------------------------------------------------------
@@ -383,10 +505,10 @@ function requirePlaying(state) {
 function requireTurn(state, by) {
   const active = activeUid(state)
   if (!active) throw new BluffError('no-turn', 'Nobody is on turn.')
+  if (isOut(state, by)) throw new BluffError('already-out', 'You have finished — you are watching now.')
   if (by !== active) throw new BluffError('not-your-turn', 'It is not your turn.')
 }
 
-/** One entry point, so the transport has a single thing to validate and replay. */
 export function applyAction(state, action) {
   switch (action?.type) {
     case 'play':
@@ -395,6 +517,12 @@ export function applyAction(state, action) {
       return pass(state, action)
     case 'challenge':
       return challenge(state, action)
+    case 'propose-end':
+      return proposeEnd(state, action)
+    case 'accept-end':
+      return answerEnd(state, { ...action, accept: true })
+    case 'decline-end':
+      return answerEnd(state, { ...action, accept: false })
     default:
       throw new BluffError('bad-action', 'Unknown action.')
   }
@@ -410,14 +538,11 @@ export function applyAction(state, action) {
  * Their own hand in full; for everyone else nothing but a count. The pile is
  * a number too — never its cards — except for the handful turned over by a
  * challenge, which is public by definition.
- *
- * The database rules enforce the same thing at rest. This is the second lock,
- * for the bots and the local game, which have no rules between them and the
- * state.
  */
 export function publicView(state, uid) {
   if (!state) return null
   return {
+    me: uid,
     status: state.status,
     decks: state.decks,
     order: state.order,
@@ -427,14 +552,20 @@ export function publicView(state, uid) {
     counts: cardCounts(state),
     hand: handOf(state, uid),
     pileCount: state.pile.length,
+    discarded: state.discarded ?? 0,
     lastPlay: state.lastPlay
       ? { uid: state.lastPlay.uid, rank: state.lastPlay.rank, count: state.lastPlay.count }
       : null,
     passStreak: state.passStreak,
+    activeCount: activePlayers(state).length,
     lastSubmitter: state.lastSubmitter,
     pendingWin: state.pendingWin,
     reveal: state.reveal,
-    winner: state.winner,
+    finished: state.finished ?? [],
+    endVote: state.endVote ?? null,
+    spectating: isOut(state, uid),
+    winner: champion(state),
+    lastPlayer: lastPlayer(state),
     claimLimit: claimLimit(state),
     legal: legalActions(state, uid),
     history: state.history,

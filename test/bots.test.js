@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { DIFFICULTIES, decide, impossibleClaim } from '../src/lib/bots.js'
-import { applyAction, createGame, publicView } from '../src/lib/bluff.js'
+import { activePlayers, applyAction, champion, createGame, publicView } from '../src/lib/bluff.js'
 
 const seeded = (n = 1) => {
   let s = n
@@ -34,7 +34,7 @@ function botGame({ players = 4, decks = 1, seed = 1, difficulty = 'medium' } = {
     g = applyAction(g, { ...action, by: me })
 
     const held = Object.values(g.hands).reduce((n, h) => n + h.length, 0)
-    expect(held + g.pile.length).toBe(total)
+    expect(held + g.pile.length + (g.discarded ?? 0)).toBe(total)
     steps++
   }
   return { game: g, steps }
@@ -45,7 +45,10 @@ describe('bots play a legal game', () => {
     it(`${difficulty} bots finish a four-player, one-deck game`, () => {
       const { game } = botGame({ players: 4, decks: 1, seed: 17, difficulty })
       expect(game.status).toBe('finished')
-      expect(game.hands[game.winner]).toHaveLength(0)
+      // Everyone but the last player got out, in order.
+      expect(game.finished).toHaveLength(3)
+      expect(activePlayers(game)).toHaveLength(1)
+      expect(game.hands[champion(game)]).toHaveLength(0)
     })
   }
 

@@ -228,6 +228,21 @@ export function createMockTransport(server, uid, { rng = Math.random } = {}) {
       broadcast()
     },
 
+    /**
+     * Claim the challenge. Returns false if somebody beat us to it, which is
+     * the whole point: everyone can see the claim, so several people may
+     * reach for it at the same moment and only one may have it.
+     */
+    claimChallenge(who) {
+      const r = room()
+      const t = r?.table
+      if (!t || t.phase !== PHASE.PLAY || !t.lastPlay || t.lastPlay.uid === who) return false
+      put(r, 'table/phase', PHASE.REVEAL)
+      put(r, 'table/challenger', who)
+      broadcast()
+      return true
+    },
+
     sendChat(text, name) {
       const msg = chatMessage({ uid, name, text, at: Date.now() })
       if (msg) this.update({ [`chat/${key('c')}`]: msg })

@@ -1,15 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import {
   BluffError,
+  activePlayers,
+  answerEnd,
   applyAction,
   canChallenge,
+  canProposeEnd,
   cardCounts,
   challenge,
+  champion,
   claimLimit,
   createGame,
+  lastPlayer,
   legalActions,
   pass,
   play,
+  proposeEnd,
   publicView,
   standings,
 } from '../src/lib/bluff.js'
@@ -33,7 +39,9 @@ function gameWith(over) {
     lastSubmitter: null,
     pendingWin: null,
     reveal: null,
-    winner: null,
+    finished: [],
+    endVote: null,
+    discarded: 0,
     history: [],
     ...over,
   }
@@ -197,13 +205,33 @@ describe('challenge', () => {
     expect(g.rank).toBe(null)
   })
 
-  it('only the immediate next player may call it', () => {
+  it('lets anyone at the table call it except the player who claimed', () => {
     const g = bluffed()
-    expect(canChallenge(g, 'B')).toBe(true)
-    expect(canChallenge(g, 'C')).toBe(false)
-    expect(canChallenge(g, 'D')).toBe(false)
-    expect(canChallenge(g, 'A')).toBe(false)
-    expect(() => challenge(g, { by: 'C' })).toThrow(/not your turn/i)
+    expect(canChallenge(g, 'B')).toBe(true) // next player
+    expect(canChallenge(g, 'C')).toBe(true) // and everyone else
+    expect(canChallenge(g, 'D')).toBe(true)
+    expect(canChallenge(g, 'A')).toBe(false) // A made the claim
+    expect(() => challenge(g, { by: 'A' })).toThrow(/cannot challenge yourself/i)
+  })
+
+  it('offers the call without waiting for your turn', () => {
+    const g = bluffed()
+    expect(legalActions(g, 'D')).toEqual(['challenge'])
+    const out = challenge(g, { by: 'D' })
+    expect(out.reveal.challenger).toBe('D')
+    expect(out.order[out.seat]).toBe('D') // D was right, so D opens
+  })
+
+  it('gives it to whoever gets there first and refuses the rest', () => {
+    const g = bluffed()
+    const first = challenge(g, { by: 'C' })
+    expect(first.reveal.challenger).toBe('C')
+    // The claim is gone, so the people who were a moment slower find nothing.
+    expect(first.lastPlay).toBe(null)
+    for (const late of ['B', 'D']) {
+      expect(canChallenge(first, late)).toBe(false)
+      expect(() => challenge(first, { by: late })).toThrow(/no fresh play/i)
+    }
   })
 
   it('the window shuts as soon as the next player acts', () => {
@@ -264,13 +292,16 @@ describe('consecutive passing', () => {
     expect(g.order[g.seat]).toBe('A') // A submitted last, so A opens
   })
 
-  it('leaves the pile face-down and uncollected when a rank ends', () => {
+  it('sweeps the pile off the table when a rank dies of passes', () => {
     let g = running()
     const before = g.pile.length
     for (const u of ['B', 'C', 'D', 'A']) g = pass(g, { by: u })
-    expect(g.pile).toHaveLength(before)
-    expect(g.hands.A).toHaveLength(1) // nobody picked anything up
+    // Nobody wanted them and nobody was caught, so they leave the game.
+    expect(g.pile).toHaveLength(0)
+    expect(g.discarded).toBe(before)
+    expect(g.hands.A).toHaveLength(1) // and nobody picked anything up
     expect(g.reveal).toBe(null)
+    expect(g.history.at(-1)).toMatchObject({ type: 'rank-ended', swept: before })
   })
 
   it('a submission resets the counter', () => {
@@ -308,9 +339,10 @@ describe('the final card', () => {
     return play(g, { by: 'A', cardIds: ['a1'] })
   }
 
-  it('does not declare a winner the moment the hand empties', () => {
+  it('does not hand out a place the moment the hand empties', () => {
     const g = lastCard()
-    expect(g.winner).toBe(null)
+    expect(champion(g)).toBe(null)
+    expect(g.finished).toEqual([])
     expect(g.pendingWin).toBe('A')
     expect(g.status).toBe('playing')
   })
@@ -320,16 +352,20 @@ describe('the final card', () => {
     expect(() => play(lastCard(), { by: 'B', cardIds: ['b1'] })).toThrow(/challenge it or pass/i)
   })
 
-  it('an unchallenged final card wins', () => {
+  it('an unchallenged final card takes first place, and the game goes on', () => {
     const g = pass(lastCard(), { by: 'B' })
-    expect(g.winner).toBe('A')
-    expect(g.status).toBe('finished')
+    expect(g.finished).toEqual(['A'])
+    expect(champion(g)).toBe('A')
+    // Three players still hold cards, so there is a second place to play for.
+    expect(g.status).toBe('playing')
+    expect(activePlayers(g)).toEqual(['B', 'C', 'D'])
+    expect(g.order[g.seat]).toBe('B')
   })
 
-  it('a genuine final card still wins when challenged, and the caller pays', () => {
+  it('a genuine final card still places when challenged, and the caller pays', () => {
     const g = challenge(lastCard(), { by: 'B' })
-    expect(g.winner).toBe('A')
-    expect(g.status).toBe('finished')
+    expect(g.finished).toEqual(['A'])
+    expect(g.status).toBe('playing')
     expect(g.hands.B).toHaveLength(3) // own card plus the two-card pile
     expect(g.hands.A).toHaveLength(0)
   })
@@ -344,18 +380,130 @@ describe('the final card', () => {
     g = play(g, { by: 'A', cardIds: ['a1'] })
     expect(g.pendingWin).toBe('A')
     g = challenge(g, { by: 'B' })
-    expect(g.winner).toBe(null)
+    expect(champion(g)).toBe(null)
+    expect(g.finished).toEqual([])
     expect(g.status).toBe('playing')
     expect(g.pendingWin).toBe(null)
     expect(g.hands.A).toHaveLength(2) // picked the pile back up
     expect(g.order[g.seat]).toBe('B')
   })
 
-  it('ranks the table with the winner first and the fullest hand last', () => {
+  it('ranks the table by place earned, then by who holds least', () => {
     const g = pass(lastCard(), { by: 'B' })
     const table = standings(g)
-    expect(table[0]).toMatchObject({ uid: 'A', place: 1, winner: true })
+    expect(table[0]).toMatchObject({ uid: 'A', place: 1, winner: true, out: true })
     expect(table.map((p) => p.uid)).toEqual(['A', 'B', 'C', 'D'])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Places, spectating and ending early
+// ---------------------------------------------------------------------------
+
+describe('playing on for the lower places', () => {
+  /** A, then B, have gone out; C and D are still in it. */
+  const twoLeft = () =>
+    gameWith({
+      rank: '4',
+      seat: 2,
+      finished: ['A', 'B'],
+      hands: { A: [], B: [], C: [c('c1', '4'), c('c2', '9')], D: [c('d1', '4')] },
+      lastSubmitter: 'C',
+    })
+
+  it('skips players who have finished when the turn moves', () => {
+    const g = gameWith({
+      rank: '4',
+      seat: 0,
+      finished: ['B'],
+      hands: { A: [c('a1', '4'), c('a2', '7')], B: [], C: [c('c1', '4')], D: [c('d1', '4')] },
+      lastSubmitter: 'D',
+    })
+    const after = play(g, { by: 'A', cardIds: ['a1'] })
+    expect(after.order[after.seat]).toBe('C') // B is out, so B is stepped over
+  })
+
+  it('gives a finished player nothing to do but watch', () => {
+    const g = twoLeft()
+    expect(legalActions(g, 'A')).toEqual([])
+    expect(canChallenge(g, 'A')).toBe(false)
+    expect(publicView(g, 'A').spectating).toBe(true)
+    expect(publicView(g, 'C').spectating).toBe(false)
+    expect(() => pass(g, { by: 'A' })).toThrow(/watching now/i)
+  })
+
+  it('counts a pass run against the players still in the game', () => {
+    // Two left, so two passes in a row end the rank — not four.
+    let g = twoLeft()
+    g = { ...g, pile: [c('p1', '4')], lastPlay: null }
+    g = pass(g, { by: 'C' })
+    expect(g.rank).toBe('4')
+    g = pass(g, { by: 'D' })
+    expect(g.rank).toBe(null)
+    expect(g.pile).toHaveLength(0)
+    expect(g.discarded).toBe(1)
+  })
+
+  it('ends the game when only one player is left holding cards', () => {
+    let g = twoLeft()
+    g = { ...g, hands: { ...g.hands, C: [c('c1', '4')] } }
+    g = play(g, { by: 'C', cardIds: ['c1'] })
+    expect(g.pendingWin).toBe('C')
+    g = pass(g, { by: 'D' })
+    expect(g.status).toBe('finished')
+    expect(g.finished).toEqual(['A', 'B', 'C'])
+    expect(lastPlayer(g)).toBe('D')
+    expect(standings(g).at(-1)).toMatchObject({ uid: 'D', place: 4 })
+  })
+})
+
+describe('agreeing to stop early', () => {
+  const twoLeft = () =>
+    gameWith({
+      rank: '4',
+      seat: 2,
+      finished: ['A', 'B'],
+      hands: { A: [], B: [], C: [c('c1', '4')], D: [c('d1', '4'), c('d2', '9')] },
+      lastSubmitter: 'C',
+    })
+
+  it('is offered only when exactly two are left', () => {
+    expect(canProposeEnd(twoLeft(), 'C')).toBe(true)
+    expect(canProposeEnd(twoLeft(), 'A')).toBe(false) // already out
+    const three = gameWith({
+      finished: ['A'],
+      hands: { A: [], B: [c('b1', '2')], C: [c('c1', '3')], D: [c('d1', '4')] },
+    })
+    expect(canProposeEnd(three, 'B')).toBe(false)
+  })
+
+  it('stops everything until the other player answers', () => {
+    const g = proposeEnd(twoLeft(), { by: 'C' })
+    expect(g.endVote).toMatchObject({ by: 'C' })
+    expect(legalActions(g, 'D')).toEqual(['accept-end', 'decline-end'])
+    expect(legalActions(g, 'C')).toEqual([]) // you cannot answer your own
+    expect(() => play(g, { by: 'C', cardIds: ['c1'] })).toThrow(/offer to end/i)
+  })
+
+  it('ends it on agreement, fewest cards taking the better place', () => {
+    const g = answerEnd(proposeEnd(twoLeft(), { by: 'C' }), { by: 'D', accept: true })
+    expect(g.status).toBe('finished')
+    // C holds one, D holds two, so C takes third and D comes last.
+    expect(g.finished).toEqual(['A', 'B', 'C'])
+    expect(standings(g).map((p) => p.uid)).toEqual(['A', 'B', 'C', 'D'])
+  })
+
+  it('carries on when the other player says no', () => {
+    const g = answerEnd(proposeEnd(twoLeft(), { by: 'C' }), { by: 'D', accept: false })
+    expect(g.endVote).toBe(null)
+    expect(g.status).toBe('playing')
+    expect(legalActions(g, 'C')).toContain('play')
+  })
+
+  it('refuses an answer from somebody it was not put to', () => {
+    const g = proposeEnd(twoLeft(), { by: 'C' })
+    expect(() => answerEnd(g, { by: 'A', accept: true })).toThrow(/not yours/i)
+    expect(() => answerEnd(g, { by: 'C', accept: true })).toThrow(/not yours/i)
   })
 })
 
@@ -448,7 +596,9 @@ describe('hidden information', () => {
       lastSubmitter: 'A',
     })
     expect(publicView(g, 'B').legal.sort()).toEqual(['challenge', 'pass', 'play'])
-    expect(publicView(g, 'C').legal).toEqual([])
+    // C is not on turn, so the only thing open to them is calling the bluff.
+    expect(publicView(g, 'C').legal).toEqual(['challenge'])
+    expect(publicView(g, 'A').legal).toEqual([]) // A made the claim
   })
 })
 
@@ -468,6 +618,10 @@ describe('a whole game', () => {
       const me = g.order[g.seat]
       const hand = g.hands[me]
 
+      if (g.endVote) {
+        g = answerEnd(g, { by: g.order.find((u) => u !== g.endVote.by), accept: false })
+        continue
+      }
       if (g.pendingWin) {
         g = pass(g, { by: me })
         continue
@@ -488,30 +642,37 @@ describe('a whole game', () => {
         ? play(g, { by: me, cardIds: honest.map((x) => x.id) })
         : pass(g, { by: me })
 
-      // The cards never multiply or go missing, whatever happens.
+      // Cards never multiply. They do leave, but only by being swept off a
+      // dead rank, and that count is kept.
       const held = Object.values(g.hands).reduce((n, h) => n + h.length, 0)
-      expect(held + g.pile.length).toBe(total)
+      expect(held + g.pile.length + (g.discarded ?? 0)).toBe(total)
     }
     return g
   }
 
-  it('four players, one deck, reaches a winner', () => {
+  it('four players, one deck, plays out every place', () => {
     const g = honestRun(4, 1, 5)
     expect(g.status).toBe('finished')
-    expect(g.order).toContain(g.winner)
-    expect(g.hands[g.winner]).toHaveLength(0)
+    // Three got out; the fourth is left holding the lot.
+    expect(g.finished).toHaveLength(3)
+    expect(activePlayers(g)).toHaveLength(1)
+    expect(g.hands[champion(g)]).toHaveLength(0)
+    expect(lastPlayer(g)).toBe(activePlayers(g)[0])
+    expect(new Set(g.finished).size).toBe(3)
   })
 
-  it('three players, one deck, reaches a winner', () => {
+  it('three players, one deck, plays out every place', () => {
     const g = honestRun(3, 1, 23)
     expect(g.status).toBe('finished')
-    expect(g.hands[g.winner]).toHaveLength(0)
+    expect(g.finished).toHaveLength(2)
+    expect(g.hands[champion(g)]).toHaveLength(0)
   })
 
-  it('four players, two decks, reaches a winner', () => {
+  it('four players, two decks, plays out every place', () => {
     const g = honestRun(4, 2, 41)
     expect(g.status).toBe('finished')
-    expect(cardCounts(g)[g.winner]).toBe(0)
+    expect(cardCounts(g)[champion(g)]).toBe(0)
+    expect(activePlayers(g)).toHaveLength(1)
   })
 
   it('conserves every card through bluffs, challenges and pick-ups', () => {
@@ -527,5 +688,6 @@ describe('a whole game', () => {
 
     const after = new Set([...Object.values(g.hands).flat(), ...g.pile].map((x) => x.id))
     expect(after).toEqual(ids)
+    expect(g.discarded ?? 0).toBe(0) // nothing was swept in this one
   })
 })
