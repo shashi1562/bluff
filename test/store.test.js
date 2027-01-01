@@ -364,6 +364,52 @@ describe('the screens render', () => {
     wrapper.unmount()
   })
 
+  /**
+   * The defect this guards against: the heap's cards were absolutely
+   * positioned inside a `grid place-items-center` box, where an absolutely
+   * positioned child has no defined static position. They scattered from the
+   * corner instead of the middle and spilled off the felt entirely.
+   */
+  it('keeps every card of the heap inside the felt', async () => {
+    useShellStore().mode = 'local'
+    const wrapper = mount(App)
+    const s = useBluffStore()
+    s.settings.bots = 3
+    s.start()
+    s.state = {
+      ...s.state,
+      pile: Array.from({ length: 12 }, (_, i) => ({ id: `p${i}`, rank: '4', suit: 'S' })),
+    }
+    await wrapper.vm.$nextTick()
+
+    const CARD_W = 74
+    const CARD_H = 104
+    // The box the heap is allowed to occupy, from the template.
+    const BOX_W = 150
+    const BOX_H = 142
+
+    const backs = wrapper.findAll('[aria-label="Face-down card"]')
+    expect(backs).toHaveLength(12)
+
+    for (const back of backs) {
+      const style = back.attributes('style') ?? ''
+      // Every card must be centred first, or it scatters from the corner.
+      expect(style).toContain('translate(-50%, -50%)')
+
+      const [, dx, dy] =
+        /translate\(\s*(-?[\d.]+)px,\s*(-?[\d.]+)px\)/.exec(style)?.map(Number) ?? []
+      const [, deg] = /rotate\(\s*(-?[\d.]+)deg\)/.exec(style)?.map(Number) ?? []
+      expect(Number.isFinite(dx) && Number.isFinite(dy) && Number.isFinite(deg)).toBe(true)
+
+      // The bounding box of a rotated rectangle, offset by the scatter.
+      const r = (deg * Math.PI) / 180
+      const w = Math.abs(CARD_W * Math.cos(r)) + Math.abs(CARD_H * Math.sin(r))
+      const h = Math.abs(CARD_W * Math.sin(r)) + Math.abs(CARD_H * Math.cos(r))
+      expect(Math.abs(dx) + w / 2).toBeLessThanOrEqual(BOX_W / 2)
+      expect(Math.abs(dy) + h / 2).toBeLessThanOrEqual(BOX_H / 2)
+    }
+  })
+
   it('caps the heap so a huge pile still fits on the table', async () => {
     useShellStore().mode = 'local'
     const wrapper = mount(App)

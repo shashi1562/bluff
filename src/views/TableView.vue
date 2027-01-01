@@ -62,7 +62,14 @@ const heap = computed(() => {
   return Array.from({ length: n }, (_, i) => ({
     key: i,
     style: {
-      transform: `translate(${jitter(i, 12.9898) * 30}px, ${jitter(i, 78.233) * 24}px) rotate(${jitter(i, 43.17) * 120}deg)`,
+      // Centred explicitly, then nudged. A card rotated this far has a
+      // bounding box of roughly 126x116, so the spread is kept small enough
+      // that the whole heap stays on the felt rather than spilling over it.
+      transform: [
+        'translate(-50%, -50%)',
+        `translate(${jitter(i, 12.9898) * 24}px, ${jitter(i, 78.233) * 14}px)`,
+        `rotate(${jitter(i, 43.17) * 44}deg)`,
+      ].join(' '),
       zIndex: i,
     },
   }))
@@ -213,37 +220,42 @@ const tilt = (i, n) => (n < 2 ? 0 : (i - (n - 1) / 2) * Math.min(3, 26 / n))
       <div
         class="absolute left-1/2 top-[52%] flex -translate-x-1/2 -translate-y-1/2 flex-col items-center"
       >
-        <div class="relative grid h-[130px] w-[130px] place-items-center">
+        <!--
+          Sized to hold the heap at its widest. A 74x104 card turned 22deg has
+          a bounding box of about 108x124, and the scatter adds 24 by 14 on
+          top, so 150x142 contains the lot and the felt contains that.
+        -->
+        <div class="relative h-[142px] w-[150px]">
           <TransitionGroup
             enter-active-class="transition duration-300 ease-out"
-            enter-from-class="opacity-0 -translate-y-8 scale-110"
+            enter-from-class="opacity-0 scale-110"
           >
             <PlayingCard
               v-for="card in heap"
               :key="card.key"
               :face="false"
               size="lg"
-              class="absolute"
+              class="absolute left-1/2 top-1/2"
               :style="card.style"
             />
           </TransitionGroup>
           <span
             v-if="!v.pileCount"
-            class="grid h-[104px] w-[74px] place-items-center rounded-xl border-2 border-dashed border-white/25 text-[0.65rem] font-bold text-white/40"
+            class="absolute left-1/2 top-1/2 grid h-[104px] w-[74px] -translate-x-1/2 -translate-y-1/2 place-items-center rounded-xl border-2 border-dashed border-white/25 text-[0.65rem] font-bold text-white/40"
             >empty</span
           >
           <span
             v-if="v.pileCount"
-            class="absolute -bottom-1 z-20 grid h-7 min-w-[1.75rem] place-items-center rounded-full bg-ink px-2 font-display text-sm font-bold text-white shadow-float"
+            class="absolute bottom-0 left-1/2 z-20 grid h-7 min-w-[1.75rem] -translate-x-1/2 translate-y-1/2 place-items-center rounded-full bg-ink px-2 font-display text-sm font-bold text-white shadow-float"
             :title="`${v.pileCount} cards face-down on the table`"
             >{{ v.pileCount }}</span
           >
         </div>
 
-        <span v-if="v.rank" class="pill mt-3 bg-sunny text-ink">
+        <span v-if="v.rank" class="pill relative z-20 mt-4 bg-sunny text-ink shadow-float">
           Rank <strong>{{ claimWord }}</strong>
         </span>
-        <span v-else class="pill mt-3 bg-white/20 text-white">No rank yet</span>
+        <span v-else class="pill relative z-20 mt-4 bg-white/20 text-white">No rank yet</span>
       </div>
 
       <!-- everyone else, around the rim -->
