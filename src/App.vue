@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useBluffStore } from './stores/bluff.js'
 import { useRoomStore } from './stores/room.js'
 import { useShellStore } from './stores/shell.js'
@@ -44,6 +44,17 @@ const viewProps = computed(() => {
   return {}
 })
 
+const copied = ref(false)
+async function copyCode() {
+  try {
+    await navigator.clipboard.writeText(room.code)
+    copied.value = true
+    setTimeout(() => (copied.value = false), 1600)
+  } catch {
+    // Clipboard refused — the code is on screen anyway.
+  }
+}
+
 function leave() {
   if (online.value) room.leave()
   else bluff.quit()
@@ -74,43 +85,53 @@ onBeforeUnmount(() => {
   <div class="sky-dots" aria-hidden="true" />
 
   <div class="mx-auto flex min-h-[100svh] w-full max-w-[30rem] flex-col px-4">
-    <header class="flex items-center justify-between gap-2 py-3">
+    <header class="flex items-start justify-between gap-2 py-3">
       <button
         v-if="inGame"
         type="button"
-        class="grid h-10 w-10 place-items-center glass text-lg"
+        class="grid h-12 w-12 place-items-center rounded-2xl border border-white/15 bg-white/10 text-white backdrop-blur-sm transition active:scale-95"
         :aria-label="online ? 'Leave the room' : 'Leave the game'"
         @click="leave"
       >
-        <Icon name="exit" :size="20" />
+        <Icon name="exit" :size="22" />
       </button>
-      <span v-else class="pill bg-white/20 text-white">
+      <span v-else class="pill bg-white/15 py-2 text-white">
         <Icon :name="online ? 'globe' : 'cards'" :size="16" />
         {{ online ? 'Online' : 'Bots' }} · 3–8
       </span>
 
       <div v-if="online && inGame" class="flex min-w-0 flex-1 items-center justify-center gap-2">
-        <span class="pill bg-white/20 text-white">
-          Room <strong class="tracking-widest text-sunny">{{ room.code }}</strong>
-        </span>
-        <span class="pill bg-white/20 text-white">
-          <span class="h-2 w-2 rounded-full bg-grass" />
-          {{ room.order.length }}
+        <button
+          type="button"
+          class="flex min-w-0 items-center gap-2 rounded-full border border-white/15 bg-white/10 px-4 py-2.5 backdrop-blur-sm transition active:scale-95"
+          :aria-label="`Room code ${room.code}, tap to copy`"
+          @click="copyCode"
+        >
+          <span class="font-display text-base font-bold text-white">Room</span>
+          <strong class="font-display text-base tracking-widest text-sunny">{{ room.code }}</strong>
+          <Icon :name="copied ? 'check' : 'copy'" :size="16" class="shrink-0 text-white/60" />
+        </button>
+        <span
+          class="flex shrink-0 items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3 py-2.5 backdrop-blur-sm"
+          :title="`${room.order.length} players`"
+        >
+          <span class="h-2.5 w-2.5 rounded-full bg-grass shadow-[0_0_8px_rgba(43,194,74,0.8)]" />
+          <span class="font-display text-base font-bold text-white">{{ room.order.length }}</span>
         </span>
       </div>
-      <span v-else-if="inGame && store.view" class="pill bg-white/20 text-white">
+      <span v-else-if="inGame && store.view" class="pill bg-white/15 py-2 text-white">
         {{ store.view.order.length }} players · {{ store.view.decks }}
         deck<span v-if="store.view.decks !== 1">s</span>
       </span>
 
       <button
         type="button"
-        class="grid h-10 w-10 place-items-center glass text-base"
+        class="grid h-12 w-12 place-items-center rounded-2xl border border-white/15 bg-white/10 text-white backdrop-blur-sm transition active:scale-95"
         :aria-pressed="muted"
         :aria-label="muted ? 'Unmute' : 'Mute'"
         @click="store.setMute(!muted)"
       >
-        <Icon :name="muted ? 'volume-x' : 'volume'" :size="19" />
+        <Icon :name="muted ? 'volume-x' : 'volume'" :size="21" />
       </button>
     </header>
 

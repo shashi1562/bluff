@@ -352,12 +352,12 @@ describe('the screens render', () => {
   })
 
   /**
-   * The defect this guards against: the heap's cards were absolutely
+   * The defect this guards against: the pile's cards were absolutely
    * positioned inside a `grid place-items-center` box, where an absolutely
    * positioned child has no defined static position. They scattered from the
    * corner instead of the middle and spilled off the felt entirely.
    */
-  it('keeps every card of the heap inside the felt', async () => {
+  it('keeps every card of the pile inside the felt', async () => {
     useShellStore().mode = 'local'
     const wrapper = mount(App)
     const s = useBluffStore()
@@ -365,30 +365,35 @@ describe('the screens render', () => {
     s.start()
     s.state = {
       ...s.state,
-      pile: Array.from({ length: 12 }, (_, i) => ({ id: `p${i}`, rank: '4', suit: 'S' })),
+      pile: Array.from({ length: 9 }, (_, i) => ({ id: `p${i}`, rank: '4', suit: 'S' })),
     }
     await wrapper.vm.$nextTick()
 
     const CARD_W = 74
     const CARD_H = 104
-    // The box the heap is allowed to occupy, from the template.
-    const BOX_W = 150
-    const BOX_H = 142
+    // The box the fan is allowed to occupy, from the template.
+    const BOX_W = 170
+    const BOX_H = 136
 
     const backs = wrapper.findAll('[aria-label="Face-down card"]')
-    expect(backs).toHaveLength(12)
+    expect(backs.length).toBeGreaterThan(0)
 
     for (const back of backs) {
       const style = back.attributes('style') ?? ''
-      // Every card must be centred first, or it scatters from the corner.
+      // Centred first, or the fan spreads from the corner.
       expect(style).toContain('translate(-50%, -50%)')
 
-      const [, dx, dy] =
-        /translate\(\s*(-?[\d.]+)px,\s*(-?[\d.]+)px\)/.exec(style)?.map(Number) ?? []
-      const [, deg] = /rotate\(\s*(-?[\d.]+)deg\)/.exec(style)?.map(Number) ?? []
-      expect(Number.isFinite(dx) && Number.isFinite(dy) && Number.isFinite(deg)).toBe(true)
+      // A card may be moved more than once; the offsets add up.
+      let dx = 0
+      let dy = 0
+      for (const m of style.matchAll(/translate\(\s*(-?[\d.]+)px,\s*(-?[\d.]+)px\)/g)) {
+        dx += Number(m[1])
+        dy += Number(m[2])
+      }
+      const deg = Number(/rotate\(\s*(-?[\d.]+)deg\)/.exec(style)?.[1] ?? NaN)
+      expect(Number.isFinite(deg)).toBe(true)
 
-      // The bounding box of a rotated rectangle, offset by the scatter.
+      // The bounding box of a rotated rectangle, offset by where it sits.
       const r = (deg * Math.PI) / 180
       const w = Math.abs(CARD_W * Math.cos(r)) + Math.abs(CARD_H * Math.sin(r))
       const h = Math.abs(CARD_W * Math.sin(r)) + Math.abs(CARD_H * Math.cos(r))
@@ -397,7 +402,7 @@ describe('the screens render', () => {
     }
   })
 
-  it('caps the heap so a huge pile still fits on the table', async () => {
+  it('fans the pile in one place, newest on top, and caps how many show', async () => {
     useShellStore().mode = 'local'
     const wrapper = mount(App)
     const s = useBluffStore()
@@ -408,8 +413,64 @@ describe('the screens render', () => {
       pile: Array.from({ length: 30 }, (_, i) => ({ id: `p${i}`, rank: '4', suit: 'S' })),
     }
     await wrapper.vm.$nextTick()
-    expect(wrapper.findAll('[aria-label="Face-down card"]')).toHaveLength(12)
-    expect(wrapper.text()).toContain('30 cards') // but the count is honest
+
+    const backs = wrapper.findAll('[aria-label="Face-down card"]')
+    expect(backs).toHaveLength(7) // the fan is capped...
+    expect(wrapper.text()).toContain('30 card') // ...but the count is honest
+
+    const z = backs.map((b) => Number(/z-index:\s*(\d+)/.exec(b.attributes('style'))?.[1] ?? 0))
+    expect(z).toEqual([...z].sort((a, b) => a - b))
+  })
+
+  it('lays the table out: seats on the rim, fan in the middle, rank on show', async () => {
+    useShellStore().mode = 'local'
+    const wrapper = mount(App)
+    const s = useBluffStore()
+    s.settings.name = 'Shashi'
+    s.settings.bots = 3
+    s.start()
+    s.state = {
+      ...s.state,
+      rank: '3',
+      pile: Array.from({ length: 6 }, (_, i) => ({ id: `p${i}`, rank: '3', suit: 'S' })),
+    }
+    await wrapper.vm.$nextTick()
+
+    const text = wrapper.text()
+    // The declared rank is named in full, not as a bare letter.
+    expect(text).toContain('Rank Three')
+    // The pile total is said twice over: on the felt and in the panel.
+    expect(text).toContain('6 cards on table')
+    expect(text).toContain('On the table')
+    expect(text).toContain('Your hand')
+
+    // Every opponent is seated by coordinate, not stacked in a row.
+    for (const o of s.opponents) {
+      expect(text).toContain(o.name)
+      expect(text).toContain(String(o.cards))
+    }
+    const seated = wrapper
+      .findAll('div')
+      .filter((d) => /left:\s*[\d.]+%;?\s*top:\s*[\d.]+%/.test(d.attributes('style') ?? ''))
+    expect(seated).toHaveLength(3)
+    wrapper.unmount()
+  })
+
+  it('says who everyone is waiting on when it is not your go', async () => {
+    useShellStore().mode = 'local'
+    const wrapper = mount(App)
+    const s = useBluffStore()
+    s.settings.bots = 3
+    s.start()
+
+    const other = s.state.order.find((u) => u !== s.me)
+    s.state = { ...s.state, seat: s.state.order.indexOf(other), rank: '5' }
+    await wrapper.vm.$nextTick()
+
+    expect(s.myTurn).toBe(false)
+    expect(wrapper.text()).toContain(`Waiting for ${s.seats[other].name}`)
+    // And the buttons that are not yours to press are not there at all.
+    expect(wrapper.text()).not.toContain('Pass')
     wrapper.unmount()
   })
 
@@ -440,7 +501,7 @@ describe('the screens render', () => {
     )
     expect(
       await seen([{ type: 'challenge', uid: x, accused: y, bluffing: true, picked: 5 }]),
-    ).toContain('caught bluffing, 5 cards')
+    ).toContain('caught bluffing! 5 cards')
     expect(await seen([{ type: 'rank-ended', rank: '4', swept: 3 }])).toContain(
       'Everyone passed — 3 cards cleared',
     )

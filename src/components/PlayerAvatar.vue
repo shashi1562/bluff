@@ -30,8 +30,11 @@ const style = computed(() => Math.floor(h.value / 101) % 6)
 const ringClass = computed(
   () =>
     ({
-      turn: 'outline outline-[3px] outline-offset-0 outline-sunny animate-ring-pulse',
-      done: 'outline outline-[3px] outline-offset-0 outline-grass',
+      // Gold means it is their go; green just means they are still here.
+      turn: 'ring-[3px] ring-sunny shadow-[0_0_0_4px_rgba(255,201,60,0.25),0_0_18px_rgba(255,201,60,0.55)]',
+      online: 'ring-[3px] ring-grass shadow-[0_0_0_4px_rgba(43,194,74,0.18),0_0_14px_rgba(43,194,74,0.4)]',
+      done: 'ring-[3px] ring-grass',
+      away: 'ring-[3px] ring-white/20 opacity-45 grayscale',
       dim: 'opacity-45 grayscale',
     })[props.ring] ?? '',
 )

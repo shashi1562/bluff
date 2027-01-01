@@ -25,54 +25,59 @@ const myPlace = computed(() => {
 })
 
 /**
- * Seats around a round table: the others arc across the top, you sit at the
- * bottom behind your own cards. Spread over the upper half so a three-player
- * game does not leave somebody marooned off at the side.
+ * Seats around the rim: the others sit along the top edge of the table, you
+ * sit at the bottom behind your own cards. The arc is shallow, to follow the
+ * flat top of the stadium rather than bulging away from it.
  */
 const ring = computed(() => {
   const list = bluff.value.opponents
   const n = list.length
   return list.map((o, i) => {
-    // 180deg (left) round to 0deg (right), evenly spaced, ends inset.
-    const rad = ((180 - ((i + 1) * 180) / (n + 1)) * Math.PI) / 180
+    const deg = 160 - ((i + 1) * 140) / (n + 1)
+    const rad = (deg * Math.PI) / 180
     return {
       ...o,
       style: {
-        left: `${50 + 46 * Math.cos(rad)}%`,
-        top: `${52 - 46 * Math.sin(rad)}%`,
+        left: `${50 + 41 * Math.cos(rad)}%`,
+        top: `${16 - 9 * Math.sin(rad)}%`,
       },
     }
   })
 })
 
 /**
- * The pile, as a heap rather than a row: cards land on top of one another at
- * whatever angle they fall, newest on top, the way they do on a real table.
- *
- * The scatter is pseudo-random but seeded by position, so a card does not
- * jump to a new angle every time the component re-renders — the heap only
- * ever grows, and what is already down stays where it was.
+ * The pile, as a fan: every card laid on the one before it, turning a little
+ * further each time, newest on top and standing slightly clear of the rest.
  */
-const heap = computed(() => {
-  const n = Math.min(v.value?.pileCount ?? 0, 12)
-  const jitter = (i, k) => {
-    const x = Math.sin((i + 1) * k) * 10000
-    return x - Math.floor(x) - 0.5
-  }
-  return Array.from({ length: n }, (_, i) => ({
-    key: i,
-    style: {
-      // Centred explicitly, then nudged. A card rotated this far has a
-      // bounding box of roughly 126x116, so the spread is kept small enough
-      // that the whole heap stays on the felt rather than spilling over it.
-      transform: [
-        'translate(-50%, -50%)',
-        `translate(${jitter(i, 12.9898) * 24}px, ${jitter(i, 78.233) * 14}px)`,
-        `rotate(${jitter(i, 43.17) * 44}deg)`,
-      ].join(' '),
-      zIndex: i,
-    },
-  }))
+const fanned = computed(() => {
+  const total = v.value?.pileCount ?? 0
+  const n = Math.min(total, 7)
+  if (!n) return []
+  // Sized so the widest fan still sits inside its 170x136 box, and that box
+  // inside the felt: a card turned 26deg has a bounding box of about 112x126,
+  // which leaves very little room to play with.
+  const spread = Math.min(40, 8 * n)
+  const stepDeg = n > 1 ? spread / (n - 1) : 0
+  const radius = 46
+
+  return Array.from({ length: n }, (_, i) => {
+    const deg = -spread / 2 + i * stepDeg
+    const rad = (deg * Math.PI) / 180
+    const newest = i === n - 1
+    return {
+      key: i,
+      newest,
+      style: {
+        transform: [
+          'translate(-50%, -50%)',
+          `translate(${Math.sin(rad) * radius}px, ${(1 - Math.cos(rad)) * radius}px)`,
+          `rotate(${deg + (newest ? 6 : 0)}deg)`,
+          newest ? 'translate(8px, -4px)' : '',
+        ].join(' '),
+        zIndex: i,
+      },
+    }
+  })
 })
 
 const claimWord = computed(() => {
@@ -96,7 +101,7 @@ function narrate(e) {
       return `${name} passed ${e.uid === bluff.value.me ? 'your' : 'their'} turn`
     case 'challenge':
       return e.bluffing
-        ? `${name} called ${who(e.accused)} — caught bluffing, ${e.picked} cards`
+        ? `${name} called ${who(e.accused)} — caught bluffing! ${e.picked} cards`
         : `${name} called ${who(e.accused)} — honest, ${e.picked} cards`
     case 'rank-ended':
       return `Everyone passed — ${e.swept} card${e.swept === 1 ? '' : 's'} cleared`
@@ -115,33 +120,30 @@ function narrate(e) {
   }
 }
 
-/** The newest event, plus how many cards it left that player holding. */
-const latest = computed(() => {
+/** The running commentary: newest first, with the latest one picked out. */
+const feed = computed(() => {
+  const out = []
   const h = v.value?.history ?? []
-  const e = [...h].reverse().find((x) => narrate(x))
-  if (!e) return null
-  const left = e.type === 'play' ? (v.value.counts[e.uid] ?? 0) : null
-  return {
-    text: narrate(e),
-    tail:
-      left === null
-        ? ''
-        : left === 0
-          ? 'and is out of cards'
-          : `left with ${left} card${left === 1 ? '' : 's'}`,
-    mine: e.uid === bluff.value.me,
+  for (let i = h.length - 1; i >= 0 && out.length < 4; i--) {
+    const text = narrate(h[i])
+    if (!text) continue
+    const e = h[i]
+    out.push({
+      key: `${i}-${e.type}`,
+      text,
+      tail:
+        out.length === 0 && e.type === 'play'
+          ? (v.value.counts[e.uid] ?? 0) === 0
+            ? 'and is out of cards'
+            : `left with ${v.value.counts[e.uid]} card${v.value.counts[e.uid] === 1 ? '' : 's'}`
+          : '',
+      mine: e.uid === bluff.value.me,
+      called: e.type === 'challenge',
+      latest: out.length === 0,
+    })
   }
+  return out
 })
-
-/** The three before it, so the table reads as a short running commentary. */
-const feed = computed(() =>
-  [...(v.value?.history ?? [])]
-    .reverse()
-    .map(narrate)
-    .filter(Boolean)
-    .slice(1, 4),
-)
-
 
 const headline = computed(() => {
   const view = v.value
@@ -158,9 +160,9 @@ const headline = computed(() => {
       ? 'Your last card is down — can anyone call it?'
       : `${who(view.pendingWin)} is out of cards. Call it, or it is over.`
   }
-  if (!bluff.value.myTurn) return `${who(view.turnUid)} is thinking…`
+  if (!bluff.value.myTurn) return `Waiting for ${who(view.turnUid)}…`
   if (!view.rank) return 'Your turn — open with any rank.'
-  return `Playing ${claimWord.value}s.`
+  return `Your turn — playing ${claimWord.value}s.`
 })
 
 const canPass = computed(
@@ -176,7 +178,7 @@ const opening = computed(() => bluff.value.myTurn && !v.value?.rank && !v.value?
 const CARD_W = 74
 
 /**
- * The hand sits as one fanned deck rather than a row that scrolls away. The
+ * The hand sits as one fanned arc rather than a row that scrolls away. The
  * overlap tightens as the hand grows, so it always stays in the same place.
  *
  * A selected card is lifted clear of the fan, which means it needs a whole
@@ -190,7 +192,6 @@ const fan = computed(() => {
   if (!n) return { lefts: [], width: CARD_W, step: 0 }
 
   const step = Math.max(15, Math.min(34, Math.floor(260 / Math.max(1, n - 1))))
-  // What a lifted card needs on top of its sliver to stand clear of the next.
   const extra = Math.max(0, CARD_W - step)
 
   const lefts = []
@@ -218,7 +219,12 @@ const strip = (i) => {
   }
 }
 
-const tilt = (i, n) => (n < 2 ? 0 : (i - (n - 1) / 2) * Math.min(3, 26 / n))
+/** A shallow arc, so the hand curves the way a held fan of cards does. */
+const curve = (i, n) => {
+  if (n < 2) return { deg: 0, lift: 0 }
+  const t = i / (n - 1) - 0.5
+  return { deg: t * Math.min(26, 150 / n), lift: Math.abs(t) ** 2 * 18 }
+}
 </script>
 
 <template>
@@ -226,28 +232,26 @@ const tilt = (i, n) => (n < 2 ? 0 : (i - (n - 1) / 2) * Math.min(3, 26 / n))
     <slot name="chat" />
 
     <!-- The table ---------------------------------------------------------- -->
-    <div class="relative mt-1 h-[20.5rem] w-full">
+    <div class="relative mx-auto mt-1 h-[19rem] w-full max-w-[26rem]">
+      <!-- felt: a stadium, with an inner ring the way a real one is marked -->
       <div
-        class="absolute left-1/2 top-[52%] h-[14rem] w-[18.5rem] -translate-x-1/2 -translate-y-1/2 rounded-[50%] border-[3px] border-white/15 bg-violet-800/45 shadow-[inset_0_8px_24px_rgba(0,0,0,0.35)]"
+        class="absolute inset-x-0 bottom-0 top-[9%] rounded-[999px] border border-white/15 bg-[linear-gradient(170deg,rgba(94,64,184,0.85),rgba(70,44,150,0.95))] shadow-[inset_0_10px_30px_rgba(0,0,0,0.3),0_18px_40px_-18px_rgba(0,0,0,0.6)]"
+        aria-hidden="true"
+      />
+      <div
+        class="pointer-events-none absolute inset-x-[5%] bottom-[5%] top-[14%] rounded-[999px] border border-white/10"
         aria-hidden="true"
       />
 
-      <!-- what is actually on the table -->
-      <div
-        class="absolute left-1/2 top-[52%] flex -translate-x-1/2 -translate-y-1/2 flex-col items-center"
-      >
-        <!--
-          Sized to hold the heap at its widest. A 74x104 card turned 22deg has
-          a bounding box of about 108x124, and the scatter adds 24 by 14 on
-          top, so 150x142 contains the lot and the felt contains that.
-        -->
-        <div class="relative h-[142px] w-[150px]">
+      <!-- what is on the table -->
+      <div class="absolute inset-x-0 top-[46%] flex -translate-y-1/2 flex-col items-center">
+        <div class="relative h-[136px] w-[170px]">
           <TransitionGroup
             enter-active-class="transition duration-300 ease-out"
-            enter-from-class="opacity-0 scale-110"
+            enter-from-class="opacity-0 -translate-y-6 scale-105"
           >
             <PlayingCard
-              v-for="card in heap"
+              v-for="card in fanned"
               :key="card.key"
               :face="false"
               size="lg"
@@ -257,41 +261,59 @@ const tilt = (i, n) => (n < 2 ? 0 : (i - (n - 1) / 2) * Math.min(3, 26 / n))
           </TransitionGroup>
           <span
             v-if="!v.pileCount"
-            class="absolute left-1/2 top-1/2 grid h-[104px] w-[74px] -translate-x-1/2 -translate-y-1/2 place-items-center rounded-xl border-2 border-dashed border-white/25 text-[0.65rem] font-bold text-white/40"
+            class="absolute left-1/2 top-1/2 grid h-[104px] w-[74px] -translate-x-1/2 -translate-y-1/2 place-items-center rounded-[10px] border-2 border-dashed border-white/20 text-[0.65rem] font-bold text-white/35"
             >empty</span
           >
+          <!-- how many are down, on the pile itself -->
           <span
             v-if="v.pileCount"
-            class="absolute bottom-0 left-1/2 z-20 grid h-7 min-w-[1.75rem] -translate-x-1/2 translate-y-1/2 place-items-center rounded-full bg-ink px-2 font-display text-sm font-bold text-white shadow-float"
+            class="absolute bottom-[-6px] left-1/2 z-20 grid h-9 min-w-[2.25rem] -translate-x-1/2 place-items-center rounded-full border-2 border-[#8a6410] bg-[linear-gradient(180deg,#FFD770,#E7A81B)] px-2 font-display text-base font-bold text-[#4A2F04] shadow-[0_4px_12px_rgba(0,0,0,0.4)]"
             :title="`${v.pileCount} cards face-down on the table`"
             >{{ v.pileCount }}</span
           >
         </div>
 
-        <span v-if="v.rank" class="pill relative z-20 mt-4 bg-sunny text-ink shadow-float">
-          Rank <strong>{{ claimWord }}</strong>
+        <span
+          v-if="v.rank"
+          class="relative z-20 mt-3 inline-flex items-center gap-2 rounded-full border border-[#9a7310] bg-[linear-gradient(180deg,#FFD770,#E7A81B)] px-5 py-2 font-display text-lg font-bold text-[#4A2F04] shadow-[0_6px_18px_rgba(255,201,60,0.4),0_0_26px_rgba(255,201,60,0.3)]"
+        >
+          <Icon name="cards" :size="19" /> Rank {{ claimWord }}
         </span>
-        <span v-else class="pill relative z-20 mt-4 bg-white/20 text-white">No rank yet</span>
+        <span
+          v-else
+          class="relative z-20 mt-3 rounded-full bg-white/15 px-5 py-2 font-display text-base font-bold text-white/70"
+          >No rank yet</span
+        >
       </div>
 
-      <!-- everyone else, around the rim -->
+      <!-- everyone else, seated on the rim -->
       <div
         v-for="o in ring"
         :key="o.uid"
-        class="absolute flex w-[4.6rem] -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-0.5"
+        class="absolute z-10 flex w-[5rem] -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-1"
         :style="o.style"
       >
         <span class="relative">
-          <PlayerAvatar :seed="o.uid" :size="44" :ring="o.onTurn ? 'turn' : ''" />
+          <PlayerAvatar
+            :seed="o.uid"
+            :size="52"
+            :ring="o.online === false ? 'away' : o.onTurn ? 'turn' : 'online'"
+          />
           <span
-            class="absolute -bottom-1 -right-1 grid h-5 min-w-[1.25rem] place-items-center rounded-full px-1 font-display text-[0.7rem] font-bold text-white"
-            :class="o.cards === 0 ? 'bg-coral' : 'bg-ink'"
+            class="absolute -bottom-1 -right-1 grid h-6 min-w-[1.5rem] place-items-center rounded-full border-2 px-1 font-display text-xs font-bold text-white"
+            :class="
+              o.onTurn
+                ? 'border-sunny-deep bg-[#6b4a06]'
+                : o.online === false
+                  ? 'border-white/20 bg-ink-deep'
+                  : 'border-grass-deep bg-[#11532a]'
+            "
             :title="`${o.cards} cards in hand`"
             >{{ o.cards }}</span
           >
         </span>
         <span
-          class="max-w-full truncate font-display text-xs font-bold"
+          class="max-w-full truncate font-display text-sm font-bold"
           :class="o.online === false ? 'text-white/40' : 'text-white'"
           >{{ o.name }}</span
         >
@@ -305,11 +327,6 @@ const tilt = (i, n) => (n < 2 ? 0 : (i - (n - 1) / 2) * Math.min(3, 26 / n))
           class="rounded-full bg-coral px-1.5 text-[0.6rem] font-bold text-white"
           >OUT?</span
         >
-        <span
-          v-else-if="o.lastSubmitter"
-          class="rounded-full bg-white/25 px-1.5 text-[0.6rem] font-bold text-white"
-          >played</span
-        >
       </div>
 
       <!-- Challenge reveal, over the middle of the table -->
@@ -321,7 +338,7 @@ const tilt = (i, n) => (n < 2 ? 0 : (i - (n - 1) / 2) * Math.min(3, 26 / n))
       >
         <div
           v-if="bluff.revealing"
-          class="absolute left-1/2 top-[52%] z-30 w-[19rem] -translate-x-1/2 -translate-y-1/2 rounded-4xl p-4 text-center shadow-float"
+          class="absolute left-1/2 top-[46%] z-30 w-[19rem] -translate-x-1/2 -translate-y-1/2 rounded-4xl p-4 text-center shadow-float"
           :class="v.reveal.bluffing ? 'bg-coral' : 'bg-grass'"
           role="status"
         >
@@ -349,62 +366,55 @@ const tilt = (i, n) => (n < 2 ? 0 : (i - (n - 1) / 2) * Math.min(3, 26 / n))
       </Transition>
     </div>
 
-    <!-- What is going on --------------------------------------------------- -->
-    <p class="px-2 text-center font-display text-base font-bold text-white">{{ headline }}</p>
+    <p class="mt-3 text-center font-display text-lg font-bold text-white">
+      {{ v.pileCount }} card<span v-if="v.pileCount !== 1">s</span> on table
+    </p>
 
-    <div class="mt-2 rounded-2xl bg-black/20 px-3 py-2">
+    <!-- What is going on --------------------------------------------------- -->
+    <div class="mt-3 rounded-3xl border border-white/10 bg-white/[0.07] px-4 py-3">
       <div class="flex items-center justify-between gap-2">
-        <span class="font-display text-xs font-bold uppercase tracking-wide text-white/55">
+        <span class="font-display text-xs font-bold uppercase tracking-[0.12em] text-white/50">
           On the table
         </span>
-        <span class="flex items-center gap-2">
-          <span class="pill bg-white/15 py-0.5 text-xs text-white">
-            {{ v.pileCount }} card<span v-if="v.pileCount !== 1">s</span>
-          </span>
-          <span
-            v-if="v.discarded"
-            class="pill bg-white/10 py-0.5 text-xs text-white/60"
-            title="Swept away when a rank ended with everyone passing"
-          >
-            {{ v.discarded }} cleared
-          </span>
+        <span
+          class="rounded-full bg-white/10 px-3 py-1 font-display text-xs font-bold uppercase tracking-wide text-white/80"
+        >
+          {{ v.pileCount }} card<span v-if="v.pileCount !== 1">s</span>
         </span>
       </div>
 
-      <p
-        v-if="latest"
-        class="mt-1 font-display text-sm font-bold leading-snug"
-        :class="latest.mine ? 'text-sunny' : 'text-white'"
-      >
-        {{ latest.text
-        }}<span v-if="latest.tail" class="font-body font-semibold text-white/60">
-          · {{ latest.tail }}</span
-        >
-      </p>
-      <p v-else class="mt-1 font-display text-sm font-bold text-white/50">Nothing claimed yet.</p>
-
-      <ul v-if="feed.length" class="mt-1 space-y-0.5">
+      <ul v-if="feed.length" class="mt-2 space-y-1">
         <li
-          v-for="(line, i) in feed"
-          :key="i"
-          class="truncate text-xs font-semibold"
-          :class="i === 0 ? 'text-white/45' : 'text-white/30'"
+          v-for="line in feed"
+          :key="line.key"
+          class="truncate font-display font-bold leading-snug"
+          :class="[
+            line.latest ? 'text-base' : 'text-sm',
+            line.called
+              ? 'text-coral'
+              : line.latest && line.mine
+                ? 'text-sunny'
+                : line.latest
+                  ? 'text-white'
+                  : 'text-white/60',
+          ]"
         >
-          {{ line }}
+          {{ line.text
+          }}<span v-if="line.tail" class="font-body font-semibold text-white/50">
+            · {{ line.tail }}</span
+          >
         </li>
       </ul>
+      <p v-else class="mt-2 font-display text-sm font-bold text-white/40">Nothing claimed yet.</p>
 
-      <p v-if="v.passStreak" class="mt-1 text-xs font-semibold text-white/55">
+      <p v-if="v.passStreak" class="mt-1.5 text-xs font-semibold text-white/45">
         {{ v.passStreak }} of {{ v.activeCount }} passed in a row — at {{ v.activeCount }} the
         table is cleared.
       </p>
     </div>
 
     <!-- An offer to stop, when two are left ------------------------------- -->
-    <div
-      v-if="v.endVote && !v.spectating"
-      class="mt-2 rounded-2xl bg-sunny px-3 py-3 text-center"
-    >
+    <div v-if="v.endVote && !v.spectating" class="mt-2 rounded-3xl bg-sunny px-3 py-3 text-center">
       <p class="font-display text-sm font-bold text-ink">
         {{
           v.endVote.by === bluff.me
@@ -426,9 +436,9 @@ const tilt = (i, n) => (n < 2 ? 0 : (i - (n - 1) / 2) * Math.min(3, 26 / n))
     </div>
 
     <!-- Rank picker, only when opening a fresh round ----------------------- -->
-    <div v-if="opening && !v.endVote" class="mt-2">
+    <div v-if="opening && !v.endVote" class="mt-3">
       <p
-        class="mb-1.5 text-center font-display text-xs font-bold uppercase tracking-wide text-white/60"
+        class="mb-1.5 text-center font-display text-xs font-bold uppercase tracking-wide text-white/55"
       >
         Name your rank
       </p>
@@ -439,7 +449,7 @@ const tilt = (i, n) => (n < 2 ? 0 : (i - (n - 1) / 2) * Math.min(3, 26 / n))
           type="button"
           class="h-9 w-9 rounded-xl font-display text-sm font-bold transition"
           :class="
-            bluff.claimRank === r ? 'bg-sunny text-ink shadow-float' : 'bg-white/20 text-white'
+            bluff.claimRank === r ? 'bg-sunny text-ink shadow-float' : 'bg-white/15 text-white'
           "
           @click="bluff.setClaim(r)"
         >
@@ -461,20 +471,25 @@ const tilt = (i, n) => (n < 2 ? 0 : (i - (n - 1) / 2) * Math.min(3, 26 / n))
       </div>
     </div>
 
-    <!-- Your hand, fanned in one place -------------------------------------- -->
-    <div v-else class="mt-auto">
+    <!-- Your hand, in its own tray ----------------------------------------- -->
+    <div
+      v-else
+      class="-mx-4 mt-auto rounded-t-[2rem] border-t border-white/10 bg-white/[0.08] px-4 pb-2 pt-3"
+    >
       <div class="mb-1 flex items-baseline justify-between px-1">
-        <span class="font-display text-xs font-bold uppercase tracking-wide text-white/60">
-          Your hand · {{ bluff.hand.length }}
+        <span
+          class="flex items-center gap-2 font-display text-xs font-bold uppercase tracking-[0.12em] text-white/60"
+        >
+          <Icon name="cards" :size="16" /> Your hand · {{ bluff.hand.length }}
         </span>
         <span v-if="bluff.selected.length" class="font-display text-xs font-bold text-sunny">
           {{ bluff.selected.length }} selected
         </span>
       </div>
 
-      <div class="no-bar overflow-x-auto pb-1 pt-4">
+      <div class="no-bar overflow-x-auto pb-2 pt-5">
         <div
-          class="relative mx-auto h-[124px]"
+          class="relative mx-auto h-[128px]"
           :style="{ width: `${fan.width}px` }"
           role="group"
           aria-label="Your hand"
@@ -493,7 +508,9 @@ const tilt = (i, n) => (n < 2 ? 0 : (i - (n - 1) / 2) * Math.min(3, 26 / n))
                  own, so only the visible sliver is a target. -->
             <span
               class="pointer-events-none absolute bottom-0 left-0 block origin-bottom transition-transform duration-150"
-              :style="{ transform: `rotate(${tilt(i, bluff.hand.length)}deg)` }"
+              :style="{
+                transform: `translateY(${curve(i, bluff.hand.length).lift}px) rotate(${curve(i, bluff.hand.length).deg}deg)`,
+              }"
             >
               <PlayingCard
                 :card="card"
@@ -505,71 +522,78 @@ const tilt = (i, n) => (n < 2 ? 0 : (i - (n - 1) / 2) * Math.min(3, 26 / n))
           </button>
         </div>
       </div>
-    </div>
 
-    <!-- Actions ------------------------------------------------------------ -->
-    <div v-if="!v.spectating && !v.endVote" class="pb-3 pt-1 safe-b">
-      <div class="flex gap-2">
-        <PopButton v-if="canCall" tone="coral" size="md" class="flex-1" @click="bluff.callBluff()">
-          <Icon name="eye" :size="19" /> Bluff!
-        </PopButton>
-        <PopButton
-          v-if="bluff.myTurn && !v.pendingWin"
-          tone="grass"
-          size="md"
-          class="flex-1"
-          :disabled="!bluff.canPlay"
-          @click="bluff.playSelected()"
+      <!-- Actions ----------------------------------------------------------- -->
+      <div v-if="!v.endVote" class="pb-2 safe-b">
+        <div v-if="canCall || bluff.myTurn" class="flex gap-2">
+          <PopButton v-if="canCall" tone="coral" size="md" class="flex-1" @click="bluff.callBluff()">
+            <Icon name="eye" :size="19" /> Bluff!
+          </PopButton>
+          <PopButton
+            v-if="bluff.myTurn && !v.pendingWin"
+            tone="grass"
+            size="md"
+            class="flex-1"
+            :disabled="!bluff.canPlay"
+            @click="bluff.playSelected()"
+          >
+            <Icon name="cards" :size="19" />
+            {{ bluff.selected.length ? `Play ${bluff.selected.length}` : 'Play' }}
+          </PopButton>
+          <PopButton
+            v-if="bluff.myTurn"
+            tone="lilac"
+            size="md"
+            :class="canCall ? '' : 'flex-1'"
+            :disabled="!canPass"
+            @click="bluff.passTurn()"
+          >
+            Pass
+          </PopButton>
+        </div>
+
+        <!-- Otherwise, say plainly who everyone is waiting on. -->
+        <div
+          v-else
+          class="mx-auto flex w-fit items-center gap-2.5 rounded-full bg-white/10 px-5 py-2.5"
+          role="status"
         >
-          <Icon name="cards" :size="19" />
-          {{ bluff.selected.length ? `Play ${bluff.selected.length}` : 'Play' }}
-        </PopButton>
-        <PopButton
-          v-if="bluff.myTurn"
-          tone="lilac"
-          size="md"
-          :class="canCall ? '' : 'flex-1'"
-          :disabled="!canPass"
-          @click="bluff.passTurn()"
+          <span
+            class="h-4 w-4 animate-spin rounded-full border-2 border-white/25 border-t-grass"
+            aria-hidden="true"
+          />
+          <span class="font-display text-sm font-bold text-white/85">{{ headline }}</span>
+          <span class="h-2 w-2 rounded-full bg-grass" aria-hidden="true" />
+        </div>
+
+        <p
+          v-if="bluff.myTurn && bluff.selected.length && !bluff.activeRank"
+          class="mt-2 text-center text-xs font-bold text-sunny"
         >
-          Pass
-        </PopButton>
+          Pick the rank you are claiming.
+        </p>
+        <p
+          v-else-if="bluff.myTurn && !canPass && !v.pendingWin"
+          class="mt-2 text-center text-xs font-semibold text-white/50"
+        >
+          You opened the rank, so you have to play something.
+        </p>
+        <p
+          v-else-if="bluff.myTurn"
+          class="mt-2 text-center font-display text-sm font-bold text-white/80"
+        >
+          {{ headline }}
+        </p>
+
+        <button
+          v-if="bluff.canEnd"
+          type="button"
+          class="mt-3 w-full text-center text-xs font-bold text-white/50 underline underline-offset-4"
+          @click="bluff.proposeEnd()"
+        >
+          Just the two of you — offer to end it here
+        </button>
       </div>
-
-      <p
-        v-if="!bluff.myTurn && !canCall"
-        class="mt-2 text-center text-xs font-semibold text-white/50"
-      >
-        Waiting for {{ who(v.turnUid) }}.
-      </p>
-      <p
-        v-else-if="!bluff.myTurn"
-        class="mt-2 text-center text-xs font-semibold text-white/55"
-      >
-        Not your turn — but anyone can call a bluff.
-      </p>
-      <p
-        v-else-if="bluff.selected.length && !bluff.activeRank"
-        class="mt-2 text-center text-xs font-bold text-sunny"
-      >
-        Pick the rank you are claiming.
-      </p>
-      <p
-        v-else-if="!canPass && !v.pendingWin"
-        class="mt-2 text-center text-xs font-semibold text-white/55"
-      >
-        You opened the rank, so you have to play something.
-      </p>
-
-      <!-- Down to two: either may offer to call it there. -->
-      <button
-        v-if="bluff.canEnd"
-        type="button"
-        class="mt-3 w-full text-center text-xs font-bold text-white/60 underline underline-offset-4"
-        @click="bluff.proposeEnd()"
-      >
-        Just the two of you — offer to end it here
-      </button>
     </div>
 
     <Transition

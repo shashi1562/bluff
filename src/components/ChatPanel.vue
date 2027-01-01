@@ -31,12 +31,12 @@ function send() {
   <!-- The tab. Sits out of the way until there is something to say. -->
   <button
     type="button"
-    class="absolute right-0 top-0 z-30 grid h-10 w-10 place-items-center glass"
+    class="absolute -top-1 right-0 z-30 grid h-12 w-12 place-items-center rounded-2xl border border-white/15 bg-white/10 text-white backdrop-blur-sm transition active:scale-95"
     :aria-label="room.chatOpen ? 'Close chat' : 'Open chat'"
     :aria-expanded="room.chatOpen"
     @click="room.openChat(!room.chatOpen)"
   >
-    <Icon :name="room.chatOpen ? 'close' : 'chat'" :size="19" />
+    <Icon :name="room.chatOpen ? 'close' : 'chat'" :size="21" />
     <span
       v-if="room.unread && !room.chatOpen"
       class="absolute -right-0.5 -top-0.5 grid h-4 min-w-[1rem] place-items-center rounded-full bg-coral px-1 font-display text-[0.6rem] font-bold text-white"
@@ -52,7 +52,7 @@ function send() {
   >
     <div
       v-if="room.chatOpen"
-      class="absolute inset-x-0 top-12 z-20 flex max-h-[58vh] flex-col rounded-4xl bg-white p-3 shadow-float"
+      class="absolute inset-x-0 top-14 z-20 flex max-h-[58vh] flex-col rounded-4xl bg-white p-3 shadow-float"
     >
       <div ref="log" class="no-bar min-h-[6rem] flex-1 space-y-2 overflow-y-auto pr-1">
         <p v-if="!room.chat.length" class="py-6 text-center text-sm font-semibold text-ink-faint">
