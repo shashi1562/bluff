@@ -1,0 +1,105 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+
+    "rooms": {
+      "$code": {
+        ".read": "auth != null && $code.length == 6",
+        ".write": "auth != null && $code.length == 6"
+      }
+    },
+
+    "groupRooms": {
+      "$code": {
+        ".read": "auth != null && $code.length == 6",
+        ".write": "auth != null && $code.length == 6"
+      }
+    },
+
+    "mindmatchIndex": {
+      ".read": "auth != null",
+      "$code": {
+        ".write": "auth != null && $code.length == 6"
+      }
+    },
+
+    "mindmatchRooms": {
+      "$code": {
+        ".write": "auth != null && $code.length == 6",
+
+        "meta": { ".read": "auth != null" },
+        "players": { ".read": "auth != null" },
+        "history": { ".read": "auth != null" },
+        "chat": { ".read": "auth != null" },
+
+        "round": { ".read": "auth != null" },
+
+        "answers": {
+          ".read": "auth != null && (root.child('mindmatchRooms').child($code).child('meta/status').val() == 'reveal' || root.child('mindmatchRooms').child($code).child('meta/status').val() == 'done')",
+
+          "$uid": {
+            ".read": "auth != null && auth.uid == $uid"
+          }
+        }
+      }
+    },
+
+    "whoamiIndex": {
+      ".read": "auth != null",
+      "$code": {
+        ".write": "auth != null && $code.length == 6"
+      }
+    },
+
+    "whoamiRooms": {
+      "$code": {
+        ".write": "auth != null && $code.length == 6",
+
+        "meta": { ".read": "auth != null" },
+        "players": { ".read": "auth != null" },
+        "progress": { ".read": "auth != null" },
+        "turn": { ".read": "auth != null" },
+        "history": { ".read": "auth != null" },
+        "chat": { ".read": "auth != null" },
+
+        "secrets": {
+          "$uid": {
+            ".read": "auth != null && (auth.uid != $uid || root.child('whoamiRooms').child($code).child('meta/status').val() == 'done')"
+          }
+        }
+      }
+    },
+
+    "bluffIndex": {
+      ".read": "auth != null",
+      "$code": {
+        ".write": "auth != null && $code.length == 6"
+      }
+    },
+
+    "bluffRooms": {
+      "$code": {
+        ".write": "auth != null && $code.length == 6",
+
+        "meta": { ".read": "auth != null" },
+        "players": { ".read": "auth != null" },
+        "table": { ".read": "auth != null" },
+        "history": { ".read": "auth != null" },
+        "chat": { ".read": "auth != null" },
+
+        "reveal": { ".read": "auth != null" },
+
+        "hands": {
+          "$uid": {
+            ".read": "auth != null && auth.uid == $uid"
+          }
+        },
+
+        "pile": {
+          ".read": "auth != null && root.child('bluffRooms').child($code).child('table/collector').val() == auth.uid"
+        }
+      }
+    }
+  }
+}
