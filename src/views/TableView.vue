@@ -45,8 +45,28 @@ const ring = computed(() => {
   })
 })
 
-/** The face-down stack in the middle, capped so a huge pile still fits. */
-const pileCards = computed(() => Math.min(v.value?.pileCount ?? 0, 5))
+/**
+ * The pile, as a heap rather than a row: cards land on top of one another at
+ * whatever angle they fall, newest on top, the way they do on a real table.
+ *
+ * The scatter is pseudo-random but seeded by position, so a card does not
+ * jump to a new angle every time the component re-renders — the heap only
+ * ever grows, and what is already down stays where it was.
+ */
+const heap = computed(() => {
+  const n = Math.min(v.value?.pileCount ?? 0, 12)
+  const jitter = (i, k) => {
+    const x = Math.sin((i + 1) * k) * 10000
+    return x - Math.floor(x) - 0.5
+  }
+  return Array.from({ length: n }, (_, i) => ({
+    key: i,
+    style: {
+      transform: `translate(${jitter(i, 12.9898) * 30}px, ${jitter(i, 78.233) * 24}px) rotate(${jitter(i, 43.17) * 120}deg)`,
+      zIndex: i,
+    },
+  }))
+})
 
 const claimWord = computed(() => {
   const r = bluff.value.activeRank
@@ -166,7 +186,7 @@ const tilt = (i, n) => (n < 2 ? 0 : (i - (n - 1) / 2) * Math.min(3, 26 / n))
     <!-- The table ---------------------------------------------------------- -->
     <div class="relative mt-1 h-[20.5rem] w-full">
       <div
-        class="absolute left-1/2 top-[52%] h-[13.5rem] w-[17.5rem] -translate-x-1/2 -translate-y-1/2 rounded-[50%] border-[3px] border-white/15 bg-violet-800/45 shadow-[inset_0_8px_24px_rgba(0,0,0,0.35)]"
+        class="absolute left-1/2 top-[52%] h-[14rem] w-[18.5rem] -translate-x-1/2 -translate-y-1/2 rounded-[50%] border-[3px] border-white/15 bg-violet-800/45 shadow-[inset_0_8px_24px_rgba(0,0,0,0.35)]"
         aria-hidden="true"
       />
 
@@ -174,17 +194,20 @@ const tilt = (i, n) => (n < 2 ? 0 : (i - (n - 1) / 2) * Math.min(3, 26 / n))
       <div
         class="absolute left-1/2 top-[52%] flex -translate-x-1/2 -translate-y-1/2 flex-col items-center"
       >
-        <div class="relative grid h-[104px] w-[74px] place-items-center">
-          <PlayingCard
-            v-for="i in pileCards"
-            :key="i"
-            :face="false"
-            size="lg"
-            class="absolute"
-            :style="{
-              transform: `translate(${(i - 3) * 4}px, ${(i - 3) * -2.5}px) rotate(${(i - 3) * 5}deg)`,
-            }"
-          />
+        <div class="relative grid h-[130px] w-[130px] place-items-center">
+          <TransitionGroup
+            enter-active-class="transition duration-300 ease-out"
+            enter-from-class="opacity-0 -translate-y-8 scale-110"
+          >
+            <PlayingCard
+              v-for="card in heap"
+              :key="card.key"
+              :face="false"
+              size="lg"
+              class="absolute"
+              :style="card.style"
+            />
+          </TransitionGroup>
           <span
             v-if="!v.pileCount"
             class="grid h-[104px] w-[74px] place-items-center rounded-xl border-2 border-dashed border-white/25 text-[0.65rem] font-bold text-white/40"
@@ -192,7 +215,7 @@ const tilt = (i, n) => (n < 2 ? 0 : (i - (n - 1) / 2) * Math.min(3, 26 / n))
           >
           <span
             v-if="v.pileCount"
-            class="absolute -bottom-2 grid h-7 min-w-[1.75rem] place-items-center rounded-full bg-ink px-2 font-display text-sm font-bold text-white shadow-float"
+            class="absolute -bottom-1 z-20 grid h-7 min-w-[1.75rem] place-items-center rounded-full bg-ink px-2 font-display text-sm font-bold text-white shadow-float"
             :title="`${v.pileCount} cards face-down on the table`"
             >{{ v.pileCount }}</span
           >

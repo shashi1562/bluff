@@ -1,7 +1,7 @@
 import { computed, reactive, ref, shallowRef } from 'vue'
 import { defineStore } from 'pinia'
 import { createMockServer, createMockTransport } from '../lib/mockTransport.js'
-import { nextStep, runStep } from '../lib/onlineDriver.js'
+import { isBenignRace, nextStep, runStep } from '../lib/onlineDriver.js'
 import {
   PHASE,
   answerEndPatch,
@@ -45,6 +45,8 @@ export const useRoomStore = defineStore('room', () => {
   let unsub = null
   let revealTimer = null
   let stepTimer = null
+  let stepping = false
+  let stepFailures = 0
   let seenReveal = 0
   let seenChat = 0
 
@@ -230,19 +232,43 @@ export const useRoomStore = defineStore('room', () => {
    * never falls through a gap.
    */
   function pump() {
-    if (!room.value || !me.value) return
-    const step = nextStep(room.value, me.value)
-    if (!step) return
+    // One step at a time. A step is asynchronous, and a room sends a snapshot
+    // per child path it touches, so without this a single challenge would
+    // schedule the same resolve several times over — and every loser of that
+    // race would show the player an error for work that did get done.
+    if (!room.value || !me.value || stepping) return
+    if (!nextStep(room.value, me.value)) return
+
     clearTimeout(stepTimer)
+    const first = nextStep(room.value, me.value)
     // A bot pauses first, so its move does not land the instant yours does.
-    const wait = step === 'bot' ? (BOT_DELAY_MS[difficultyOf()] ?? 1100) : 0
+    const wait = first === 'bot' || first === 'bot-vote' ? (BOT_DELAY_MS[difficultyOf()] ?? 1100) : 0
+
     stepTimer = setTimeout(async () => {
+      // Decide again against the room as it stands: a second is a long time,
+      // and what we owed it when this was scheduled may already be done.
+      const now = room.value
+      const todo = now && me.value && !stepping ? nextStep(now, me.value) : null
+      if (!todo) return
+
+      stepping = true
       try {
-        await runStep(step, room.value, me.value, io)
+        await runStep(todo, now, me.value, io)
+        stepFailures = 0
       } catch (e) {
-        // A denied read here means another device got there first.
-        if (e?.code !== 'PERMISSION_DENIED') say(e.message)
+        if (isBenignRace(e)) {
+          stepFailures = 0
+        } else if (++stepFailures >= 4) {
+          // Something is genuinely wrong rather than merely contended; stop
+          // hammering the database and say so once.
+          say(e.message)
+          return
+        }
+      } finally {
+        stepping = false
       }
+      // Whatever landed while we were busy may need us again.
+      pump()
     }, wait)
   }
 
@@ -340,6 +366,8 @@ export const useRoomStore = defineStore('room', () => {
   }
 
   async function leave() {
+    stepping = false
+    stepFailures = 0
     clearTimeout(revealTimer)
     clearTimeout(stepTimer)
     try {
@@ -360,6 +388,7 @@ export const useRoomStore = defineStore('room', () => {
   }
 
   function teardown() {
+    stepping = false
     clearTimeout(revealTimer)
     clearTimeout(stepTimer)
     unsub?.()

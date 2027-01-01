@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { DeniedError, canRead, createMockServer, createMockTransport } from '../src/lib/mockTransport.js'
-import { nextStep, runStep } from '../src/lib/onlineDriver.js'
+import { isBenignRace, nextStep, runStep } from '../src/lib/onlineDriver.js'
 import {
   PHASE,
   answerEndPatch,
@@ -283,6 +283,87 @@ describe('a challenge, end to end', () => {
     await t.settle()
     expect(t.at('A').table.phase).toBe(PHASE.PLAY)
     expect(t.at('A').reveal).toBeTruthy()
+  })
+})
+
+describe('two devices doing the same work', () => {
+  function afterCall() {
+    const t = table({ seed: 9 })
+    t.io.A.deal({ decks: 1 })
+    const accused = t.at('A').order[t.at('A').table.seat]
+    const hand = listOf(t.io[accused].read(`hands/${accused}`))
+    t.io[accused].update(
+      playPatch(t.at(accused), {
+        me: accused,
+        cardIds: [hand[0].id],
+        rank: 'K',
+        at: 1,
+        key: t.io[accused].key,
+      }),
+    )
+    const challenger = t.at('A').order[t.at('A').table.seat]
+    t.io[challenger].update(challengePatch(t.at(challenger), { me: challenger }))
+    return { t, challenger }
+  }
+
+  /**
+   * The bug this guards against: a room sends a snapshot per child path it
+   * touches, so one challenge produced several callbacks. Each decided
+   * "resolve" and scheduled it; by the time the later ones ran, the work was
+   * done and the room had moved on — and the patch built against the *new*
+   * room threw, putting "Nothing is being challenged" on the player's screen
+   * for a challenge that had resolved perfectly.
+   */
+  it('calls a stale resolve benign rather than an error', async () => {
+    const { t, challenger } = afterCall()
+    await runStep('resolve', t.at('A'), challenger, t.io[challenger])
+    expect(t.at('A').reveal).toBeTruthy()
+
+    // A step decided a moment ago, run against the room as it is now.
+    let caught = null
+    try {
+      await runStep('resolve', t.at('A'), challenger, t.io[challenger])
+    } catch (e) {
+      caught = e
+    }
+    expect(caught?.code).toBe('not-revealing')
+    expect(isBenignRace(caught)).toBe(true)
+  })
+
+  it('calls a stale pile pick-up benign rather than an error', async () => {
+    const { t, challenger } = afterCall()
+    await runStep('resolve', t.at('A'), challenger, t.io[challenger])
+
+    const collector = t.at('A').table.collector
+    await runStep('collect', t.at(collector), collector, t.io[collector])
+    expect(t.at('A').table.pileCount).toBe(0)
+
+    let caught = null
+    try {
+      await runStep('collect', t.at(collector), collector, t.io[collector])
+    } catch (e) {
+      caught = e
+    }
+    // Either the patch refuses it or the rules refuse the read, depending on
+    // which landed first. Both are contention, and neither is the player's
+    // problem.
+    expect(['not-settling', 'PERMISSION_DENIED']).toContain(caught?.code)
+    expect(isBenignRace(caught)).toBe(true)
+  })
+
+  it('stops asking for a step once the work is done', async () => {
+    const { t, challenger } = afterCall()
+    expect(nextStep(t.at(challenger), challenger)).toBe('resolve')
+    await t.settle()
+    // Everything that was owed has been done, so nobody is named any more.
+    for (const uid of t.humans) expect(nextStep(t.at(uid), uid)).toBe(null)
+  })
+
+  it('does not dress a real fault up as contention', () => {
+    expect(isBenignRace({ code: 'not-yours' })).toBe(false)
+    expect(isBenignRace({ code: 'bad-rank' })).toBe(false)
+    expect(isBenignRace(new Error('boom'))).toBe(false)
+    expect(isBenignRace(null)).toBe(false)
   })
 })
 

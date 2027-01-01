@@ -288,14 +288,19 @@ export const useBluffStore = defineStore('bluff', () => {
       if (activeUid(current) !== turn) return nudge()
       const botView = publicView(current, turn)
       const move = decide(botView, { difficulty })
-      if (!move) {
-        // Should not happen: `decide` always finds something legal. If it ever
-        // does, passing keeps the table moving rather than wedging the game.
-        state.value = applyAction(current, { type: 'pass', by: turn, at: Date.now() })
-      } else {
-        state.value = applyAction(current, { ...move, by: turn, at: Date.now() })
+      try {
+        if (!move) {
+          // Should not happen: `decide` always finds something legal. If it
+          // ever does, passing keeps the table moving rather than wedging it.
+          state.value = applyAction(current, { type: 'pass', by: turn, at: Date.now() })
+        } else {
+          state.value = applyAction(current, { ...move, by: turn, at: Date.now() })
+        }
+        announce(current, state.value)
+      } catch {
+        // The table moved under the bot — somebody called a bluff off-turn
+        // while it was thinking. Look again rather than surfacing it.
       }
-      announce(current, state.value)
       nudge()
     }, BOT_DELAY_MS[difficulty] ?? 1100)
   }

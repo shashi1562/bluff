@@ -25,6 +25,29 @@ import { passPatch } from './onlineRoom.js'
  * harmless: the writes are idempotent.
  */
 
+/**
+ * Errors that mean "somebody or something already did this".
+ *
+ * The follow-up work is deliberately idempotent — every device runs `nextStep`
+ * against every snapshot — so losing one of these races is the design working,
+ * not a fault. They must never reach the player as an error; the only thing
+ * that changes is which device did the writing.
+ */
+const BENIGN = new Set([
+  'not-revealing', // the reveal was already resolved
+  'not-settling', // the pile was already picked up
+  'not-collector', // somebody else is collecting now
+  'already-called', // the challenge was already claimed
+  'not-your-turn', // the table moved while we were thinking
+  'out-of-sync', // a transaction lost its race
+  'nothing-to-call',
+  'PERMISSION_DENIED', // a read that another device's write just closed
+])
+
+export function isBenignRace(error) {
+  return BENIGN.has(error?.code)
+}
+
 export function nextStep(room, me) {
   if (!room || room.status !== 'playing') return null
   const t = room.table ?? {}

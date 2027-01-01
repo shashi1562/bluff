@@ -286,6 +286,48 @@ describe('the screens render', () => {
     wrapper.unmount()
   })
 
+  it('heaps the pile in one place instead of laying it in a row', async () => {
+    useShellStore().mode = 'local'
+    const wrapper = mount(App)
+    const s = useBluffStore()
+    s.settings.bots = 3
+    s.start()
+    s.state = {
+      ...s.state,
+      pile: Array.from({ length: 7 }, (_, i) => ({ id: `p${i}`, rank: '4', suit: 'S' })),
+    }
+    await wrapper.vm.$nextTick()
+
+    const backs = wrapper.findAll('[aria-label="Face-down card"]')
+    expect(backs).toHaveLength(7)
+    // Every one sits on top of the others rather than beside them.
+    for (const back of backs) {
+      expect(back.classes()).toContain('absolute')
+      expect(back.attributes('style')).toMatch(/rotate\(/)
+    }
+    // Stacking order puts the newest on top.
+    const z = backs.map((b) => Number(/z-index:\s*(\d+)/.exec(b.attributes('style'))?.[1] ?? 0))
+    expect(z).toEqual([...z].sort((a, b) => a - b))
+    expect(wrapper.text()).toContain('7 cards')
+    wrapper.unmount()
+  })
+
+  it('caps the heap so a huge pile still fits on the table', async () => {
+    useShellStore().mode = 'local'
+    const wrapper = mount(App)
+    const s = useBluffStore()
+    s.settings.bots = 3
+    s.start()
+    s.state = {
+      ...s.state,
+      pile: Array.from({ length: 30 }, (_, i) => ({ id: `p${i}`, rank: '4', suit: 'S' })),
+    }
+    await wrapper.vm.$nextTick()
+    expect(wrapper.findAll('[aria-label="Face-down card"]')).toHaveLength(12)
+    expect(wrapper.text()).toContain('30 cards') // but the count is honest
+    wrapper.unmount()
+  })
+
   it('says out loud what just happened', async () => {
     useShellStore().mode = 'local'
     const wrapper = mount(App)
