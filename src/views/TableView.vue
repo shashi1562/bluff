@@ -178,26 +178,42 @@ const CARD_W = 74
 /**
  * The hand sits as one fanned deck rather than a row that scrolls away. The
  * overlap tightens as the hand grows, so it always stays in the same place.
+ *
+ * A selected card is lifted clear of the fan, which means it needs a whole
+ * card's width to itself — otherwise it covers the two or three cards after
+ * it and you cannot see, or reach, the one you wanted next. So picking a card
+ * opens a gap after it and the rest of the hand slides along.
  */
 const fan = computed(() => {
-  const n = bluff.value.hand.length
-  if (!n) return { step: 0, width: CARD_W }
+  const hand = bluff.value.hand
+  const n = hand.length
+  if (!n) return { lefts: [], width: CARD_W, step: 0 }
+
   const step = Math.max(15, Math.min(34, Math.floor(260 / Math.max(1, n - 1))))
-  return { step, width: CARD_W + step * (n - 1) }
+  // What a lifted card needs on top of its sliver to stand clear of the next.
+  const extra = Math.max(0, CARD_W - step)
+
+  const lefts = []
+  let x = 0
+  for (const card of hand) {
+    lefts.push(x)
+    x += step + (bluff.value.selected.includes(card.id) ? extra : 0)
+  }
+  return { lefts, step, width: lefts[n - 1] + CARD_W }
 })
 
 /**
- * Each card gets its own strip to be tapped on, exactly as wide as the part
- * of it you can see — the last card gets the whole width, since nothing
- * covers it. The strips never overlap, so lifting a selected card cannot
- * swallow the taps meant for the card beside it.
+ * Each card gets its own strip to be tapped on, running from its own left
+ * edge to the next card's. The strips tile the hand exactly: none overlaps
+ * its neighbour, so a lifted card cannot swallow the taps meant for the card
+ * beside it, and none leaves a dead gap between them either.
  */
 const strip = (i) => {
+  const { lefts } = fan.value
   const n = bluff.value.hand.length
   return {
-    left: `${i * fan.value.step}px`,
-    width: `${i === n - 1 ? CARD_W : fan.value.step}px`,
-    // A selected card rises clear of the rest; the strips stay where they are.
+    left: `${lefts[i]}px`,
+    width: `${i === n - 1 ? CARD_W : lefts[i + 1] - lefts[i]}px`,
     zIndex: bluff.value.selected.includes(bluff.value.hand[i].id) ? 60 + i : i,
   }
 }
@@ -467,7 +483,7 @@ const tilt = (i, n) => (n < 2 ? 0 : (i - (n - 1) / 2) * Math.min(3, 26 / n))
             v-for="(card, i) in bluff.hand"
             :key="card.id"
             type="button"
-            class="absolute bottom-0 top-0"
+            class="absolute bottom-0 top-0 transition-[left,width] duration-200 ease-out"
             :style="strip(i)"
             :aria-pressed="bluff.selected.includes(card.id)"
             :aria-label="`${RANK_NAME[card.rank] ?? card.rank} of ${SUIT_NAME[card.suit]}`"

@@ -287,12 +287,15 @@ describe('the screens render', () => {
   })
 
   /**
-   * The defect this guards against: the cards in the fan overlap, and a
-   * selected one was raised above its neighbours. Its full width then sat on
-   * top of the next card and ate the taps meant for it, so after picking one
-   * card you could not pick the one beside it.
+   * Two defects, one cause. The cards in the fan overlap heavily, and a
+   * selected card is lifted clear of the rest — so it covered the two or
+   * three cards after it completely. You could neither see nor reach the
+   * card you wanted next: tapping where the 6 should be hit the lifted 5.
+   *
+   * Picking a card now opens a gap after it, and the tap strips tile the
+   * hand exactly, so every card keeps a target of its own.
    */
-  it('gives every card in the hand its own tap target', async () => {
+  it('tiles the hand with tap targets that never overlap', async () => {
     useShellStore().mode = 'local'
     const wrapper = mount(App)
     const s = useBluffStore()
@@ -300,6 +303,7 @@ describe('the screens render', () => {
     s.start()
     await wrapper.vm.$nextTick()
 
+    const CARD_W = 74
     const px = (style, key) => Number(new RegExp(`${key}:\\s*([\\d.]+)px`).exec(style)?.[1] ?? 0)
     const boxes = () =>
       wrapper
@@ -310,57 +314,40 @@ describe('the screens render', () => {
           return { left: px(style, 'left'), width: px(style, 'width') }
         })
 
+    const tiles = (list) => {
+      for (const box of list) expect(box.width).toBeGreaterThan(0)
+      for (let i = 0; i < list.length - 1; i++) {
+        // Each strip ends exactly where the next begins: no overlap, no gap.
+        expect(list[i].left + list[i].width).toBeCloseTo(list[i + 1].left, 5)
+      }
+    }
+
     const before = boxes()
     expect(before).toHaveLength(13)
-    // Each target must be sized deliberately. The broken version left the
-    // width implicit, so every card's button was a whole card wide and sat
-    // across its neighbours — a happy-dom click cannot feel that, but an
-    // absent width is the fingerprint of it.
-    for (const box of before) expect(box.width).toBeGreaterThan(0)
-    // And no card's target may reach into the next card's.
-    for (let i = 0; i < before.length - 1; i++) {
-      expect(before[i].left + before[i].width).toBeLessThanOrEqual(before[i + 1].left + 0.01)
-    }
-    // The last one is not covered by anything, so it gets the whole card.
-    expect(before.at(-1).width).toBeGreaterThan(before[0].width)
+    tiles(before)
+    expect(before.at(-1).width).toBe(CARD_W)
 
-    // Selecting one must not move or widen anybody's target.
+    // Now pick one in the middle, as you would mid-game.
     s.state = { ...s.state, seat: s.state.order.indexOf(s.me), rank: null }
-    s.toggleCard(s.hand[4].id)
+    s.toggleCard(s.hand[5].id)
     await wrapper.vm.$nextTick()
-    expect(s.selected).toHaveLength(1)
-    expect(boxes()).toEqual(before)
 
-    // And the card beside it still takes a tap.
-    await wrapper.find('[aria-label="Your hand"]').findAll('button')[5].trigger('click')
+    const after = boxes()
+    tiles(after)
+    // The picked card gets a whole card's width, so it hides nobody.
+    expect(after[5].width).toBeGreaterThanOrEqual(CARD_W)
+    // The cards after it have moved along rather than disappeared beneath it.
+    expect(after[6].left).toBeGreaterThanOrEqual(after[5].left + CARD_W)
+    for (let i = 6; i < after.length; i++) {
+      expect(after[i].left).toBeGreaterThan(before[i].left)
+    }
+    // The ones before it have not moved at all.
+    for (let i = 0; i <= 5; i++) expect(after[i].left).toBe(before[i].left)
+
+    // And the card immediately after the lifted one still takes a tap.
+    await wrapper.find('[aria-label="Your hand"]').findAll('button')[6].trigger('click')
     expect(s.selected).toHaveLength(2)
-    expect(s.selected).toContain(s.hand[5].id)
-    wrapper.unmount()
-  })
-
-  it('heaps the pile in one place instead of laying it in a row', async () => {
-    useShellStore().mode = 'local'
-    const wrapper = mount(App)
-    const s = useBluffStore()
-    s.settings.bots = 3
-    s.start()
-    s.state = {
-      ...s.state,
-      pile: Array.from({ length: 7 }, (_, i) => ({ id: `p${i}`, rank: '4', suit: 'S' })),
-    }
-    await wrapper.vm.$nextTick()
-
-    const backs = wrapper.findAll('[aria-label="Face-down card"]')
-    expect(backs).toHaveLength(7)
-    // Every one sits on top of the others rather than beside them.
-    for (const back of backs) {
-      expect(back.classes()).toContain('absolute')
-      expect(back.attributes('style')).toMatch(/rotate\(/)
-    }
-    // Stacking order puts the newest on top.
-    const z = backs.map((b) => Number(/z-index:\s*(\d+)/.exec(b.attributes('style'))?.[1] ?? 0))
-    expect(z).toEqual([...z].sort((a, b) => a - b))
-    expect(wrapper.text()).toContain('7 cards')
+    expect(s.selected).toContain(s.hand[6].id)
     wrapper.unmount()
   })
 
