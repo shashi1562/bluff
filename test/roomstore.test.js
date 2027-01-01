@@ -146,6 +146,22 @@ describe('the online screens render', () => {
     wrapper.unmount()
   })
 
+  it('keeps the chat reachable from the table', async () => {
+    useShellStore().mode = 'online'
+    const wrapper = mount(App)
+    const room = await openDemoRoom()
+    await room.start()
+    await wrapper.vm.$nextTick()
+
+    // Exactly one way in, and it sits with the other controls rather than
+    // being lost behind the table.
+    const tabs = wrapper.findAll('[aria-label="Open chat"]')
+    expect(tabs).toHaveLength(1)
+    expect(tabs[0].classes()).toContain('absolute')
+    expect(Number(/z-(\d+)/.exec(tabs[0].classes().join(' '))?.[1] ?? 0)).toBeGreaterThanOrEqual(30)
+    wrapper.unmount()
+  })
+
   it('opens the chat panel and sends a line', async () => {
     useShellStore().mode = 'online'
     const wrapper = mount(App)

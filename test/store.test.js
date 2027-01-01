@@ -456,6 +456,32 @@ describe('the screens render', () => {
     wrapper.unmount()
   })
 
+  /**
+   * The hand tray is pushed to the bottom with `mt-auto`, which collapses to
+   * nothing the moment the screen is full — and then the commentary panel and
+   * the hand tray sit flush against each other with no seam between them.
+   */
+  it('always leaves a gap between the commentary and the hand', async () => {
+    useShellStore().mode = 'local'
+    const wrapper = mount(App)
+    const s = useBluffStore()
+    s.settings.bots = 3
+    s.start()
+    await wrapper.vm.$nextTick()
+
+    // Everything between the felt and the hand carries its own bottom margin.
+    const middle = wrapper.findAll('div').find((d) => d.classes().includes('mb-4'))
+    expect(middle).toBeTruthy()
+    expect(middle.text()).toContain('On the table')
+    // ...and the hand is outside it, so the margin actually separates them.
+    expect(middle.text()).not.toContain('Your hand')
+
+    const tray = wrapper.findAll('div').find((d) => d.classes().includes('mt-auto'))
+    expect(tray).toBeTruthy()
+    expect(tray.text()).toContain('Your hand')
+    wrapper.unmount()
+  })
+
   it('says who everyone is waiting on when it is not your go', async () => {
     useShellStore().mode = 'local'
     const wrapper = mount(App)

@@ -370,92 +370,101 @@ const curve = (i, n) => {
       {{ v.pileCount }} card<span v-if="v.pileCount !== 1">s</span> on table
     </p>
 
-    <!-- What is going on --------------------------------------------------- -->
-    <div class="mt-3 rounded-3xl border border-white/10 bg-white/[0.07] px-4 py-3">
-      <div class="flex items-center justify-between gap-2">
-        <span class="font-display text-xs font-bold uppercase tracking-[0.12em] text-white/50">
-          On the table
-        </span>
-        <span
-          class="rounded-full bg-white/10 px-3 py-1 font-display text-xs font-bold uppercase tracking-wide text-white/80"
-        >
-          {{ v.pileCount }} card<span v-if="v.pileCount !== 1">s</span>
-        </span>
-      </div>
-
-      <ul v-if="feed.length" class="mt-2 space-y-1">
-        <li
-          v-for="line in feed"
-          :key="line.key"
-          class="truncate font-display font-bold leading-snug"
-          :class="[
-            line.latest ? 'text-base' : 'text-sm',
-            line.called
-              ? 'text-coral'
-              : line.latest && line.mine
-                ? 'text-sunny'
-                : line.latest
-                  ? 'text-white'
-                  : 'text-white/60',
-          ]"
-        >
-          {{ line.text
-          }}<span v-if="line.tail" class="font-body font-semibold text-white/50">
-            · {{ line.tail }}</span
+    <!--
+      Everything between the felt and your hand. Wrapped so it can carry its
+      own bottom margin: the hand tray below is pushed down with `mt-auto`,
+      which collapses to nothing once the screen is full, and the two panels
+      would then sit flush against each other.
+    -->
+    <div class="mb-4">
+      <!-- What is going on ------------------------------------------------- -->
+      <div class="mt-3 rounded-3xl border border-white/10 bg-white/[0.07] px-4 py-3">
+        <div class="flex items-center justify-between gap-2">
+          <span class="font-display text-xs font-bold uppercase tracking-[0.12em] text-white/50">
+            On the table
+          </span>
+          <span
+            class="rounded-full bg-white/10 px-3 py-1 font-display text-xs font-bold uppercase tracking-wide text-white/80"
           >
-        </li>
-      </ul>
-      <p v-else class="mt-2 font-display text-sm font-bold text-white/40">Nothing claimed yet.</p>
+            {{ v.pileCount }} card<span v-if="v.pileCount !== 1">s</span>
+          </span>
+        </div>
 
-      <p v-if="v.passStreak" class="mt-1.5 text-xs font-semibold text-white/45">
-        {{ v.passStreak }} of {{ v.activeCount }} passed in a row — at {{ v.activeCount }} the
-        table is cleared.
-      </p>
-    </div>
+        <ul v-if="feed.length" class="mt-2 space-y-1">
+          <li
+            v-for="line in feed"
+            :key="line.key"
+            class="truncate font-display font-bold leading-snug"
+            :class="[
+              line.latest ? 'text-base' : 'text-sm',
+              line.called
+                ? 'text-coral'
+                : line.latest && line.mine
+                  ? 'text-sunny'
+                  : line.latest
+                    ? 'text-white'
+                    : 'text-white/60',
+            ]"
+          >
+            {{ line.text
+            }}<span v-if="line.tail" class="font-body font-semibold text-white/50">
+              · {{ line.tail }}</span
+            >
+          </li>
+        </ul>
+        <p v-else class="mt-2 font-display text-sm font-bold text-white/40">Nothing claimed yet.</p>
 
-    <!-- An offer to stop, when two are left ------------------------------- -->
-    <div v-if="v.endVote && !v.spectating" class="mt-2 rounded-3xl bg-sunny px-3 py-3 text-center">
-      <p class="font-display text-sm font-bold text-ink">
-        {{
-          v.endVote.by === bluff.me
-            ? 'Waiting for them to answer…'
-            : `${who(v.endVote.by)} wants to end the game here.`
-        }}
-      </p>
-      <p class="mt-0.5 text-xs font-semibold text-ink-soft">
-        Agreeing settles the places by who is holding fewer cards.
-      </p>
-      <div v-if="v.legal.includes('accept-end')" class="mt-2 flex gap-2">
-        <PopButton tone="grass" size="sm" class="flex-1" @click="bluff.answerEnd(true)">
-          <Icon name="check" :size="17" /> Accept
-        </PopButton>
-        <PopButton tone="white" size="sm" class="flex-1" @click="bluff.answerEnd(false)">
-          Keep playing
-        </PopButton>
+        <p v-if="v.passStreak" class="mt-1.5 text-xs font-semibold text-white/45">
+          {{ v.passStreak }} of {{ v.activeCount }} passed in a row — at {{ v.activeCount }} the
+          table is cleared.
+        </p>
       </div>
-    </div>
 
-    <!-- Rank picker, only when opening a fresh round ----------------------- -->
-    <div v-if="opening && !v.endVote" class="mt-3">
-      <p
-        class="mb-1.5 text-center font-display text-xs font-bold uppercase tracking-wide text-white/55"
-      >
-        Name your rank
-      </p>
-      <div class="flex flex-wrap justify-center gap-1.5">
-        <button
-          v-for="r in RANKS"
-          :key="r"
-          type="button"
-          class="h-9 w-9 rounded-xl font-display text-sm font-bold transition"
-          :class="
-            bluff.claimRank === r ? 'bg-sunny text-ink shadow-float' : 'bg-white/15 text-white'
-          "
-          @click="bluff.setClaim(r)"
+      <!-- An offer to stop, when two are left ------------------------------- -->
+      <div v-if="v.endVote && !v.spectating" class="mt-2 rounded-3xl bg-sunny px-3 py-3 text-center">
+        <p class="font-display text-sm font-bold text-ink">
+          {{
+            v.endVote.by === bluff.me
+              ? 'Waiting for them to answer…'
+              : `${who(v.endVote.by)} wants to end the game here.`
+          }}
+        </p>
+        <p class="mt-0.5 text-xs font-semibold text-ink-soft">
+          Agreeing settles the places by who is holding fewer cards.
+        </p>
+        <div v-if="v.legal.includes('accept-end')" class="mt-2 flex gap-2">
+          <PopButton tone="grass" size="sm" class="flex-1" @click="bluff.answerEnd(true)">
+            <Icon name="check" :size="17" /> Accept
+          </PopButton>
+          <PopButton tone="white" size="sm" class="flex-1" @click="bluff.answerEnd(false)">
+            Keep playing
+          </PopButton>
+        </div>
+      </div>
+
+      <!-- Rank picker, only when opening a fresh round ----------------------- -->
+      <div v-if="opening && !v.endVote" class="mt-3">
+        <p
+          class="mb-1.5 text-center font-display text-xs font-bold uppercase tracking-wide text-white/55"
         >
-          {{ r }}
-        </button>
+          Name your rank
+        </p>
+        <div class="flex flex-wrap justify-center gap-1.5">
+          <button
+            v-for="r in RANKS"
+            :key="r"
+            type="button"
+            class="h-9 w-9 rounded-xl font-display text-sm font-bold transition"
+            :class="
+              bluff.claimRank === r ? 'bg-sunny text-ink shadow-float' : 'bg-white/15 text-white'
+            "
+            @click="bluff.setClaim(r)"
+          >
+            {{ r }}
+          </button>
+        </div>
       </div>
+
     </div>
 
     <!-- Once you are out there is no hand and nothing to press ------------- -->
