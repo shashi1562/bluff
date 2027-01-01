@@ -18,6 +18,12 @@ const v = computed(() => props.source.view)
 const who = (uid) =>
   uid === props.source.me ? 'You' : (props.source.seats[uid]?.name ?? 'Someone')
 
+const ordinal = (n) => ['', '1st', '2nd', '3rd'][n] ?? `${n}th`
+const myPlace = computed(() => {
+  const at = (v.value?.finished ?? []).indexOf(props.source.me)
+  return at < 0 ? null : at + 1
+})
+
 /**
  * Seats around a round table: the others arc across the top, you sit at the
  * bottom behind your own cards. Spread over the upper half so a three-player
@@ -47,21 +53,68 @@ const claimWord = computed(() => {
   return r ? (RANK_NAME[r] ?? r) : ''
 })
 
-/** The latest thing put on the pile, spelled out — the claim, not the cards. */
+/**
+ * Everything that happens gets said out loud, in the same voice as
+ * "Tango is thinking" — so a player who looked away for a moment can read
+ * what they missed instead of inferring it from the card counts.
+ */
+function narrate(e) {
+  if (!e) return ''
+  const name = who(e.uid)
+  const rank = RANK_NAME[e.rank] ?? e.rank
+  switch (e.type) {
+    case 'play':
+      return `${name} played ${e.count} card${e.count === 1 ? '' : 's'} as ${rank}s`
+    case 'pass':
+      return `${name} passed ${e.uid === bluff.value.me ? 'your' : 'their'} turn`
+    case 'challenge':
+      return e.bluffing
+        ? `${name} called ${who(e.accused)} — caught bluffing, ${e.picked} cards`
+        : `${name} called ${who(e.accused)} — honest, ${e.picked} cards`
+    case 'rank-ended':
+      return `Everyone passed — ${e.swept} card${e.swept === 1 ? '' : 's'} cleared`
+    case 'out':
+      return `${name} went out — ${ordinal(e.place)} place`
+    case 'end-proposed':
+      return `${name} wants to end this game`
+    case 'end-declined':
+      return `${name} wants to keep playing`
+    case 'end-agreed':
+      return `${name} agreed to end it`
+    case 'game-over':
+      return 'Game over'
+    default:
+      return ''
+  }
+}
+
+/** The newest event, plus how many cards it left that player holding. */
 const latest = computed(() => {
-  const p = v.value?.lastPlay
-  if (!p) return null
+  const h = v.value?.history ?? []
+  const e = [...h].reverse().find((x) => narrate(x))
+  if (!e) return null
+  const left = e.type === 'play' ? (v.value.counts[e.uid] ?? 0) : null
   return {
-    text: `${who(p.uid)} put down ${p.count} × ${RANK_NAME[p.rank] ?? p.rank}`,
-    mine: p.uid === bluff.value.me,
+    text: narrate(e),
+    tail:
+      left === null
+        ? ''
+        : left === 0
+          ? 'and is out of cards'
+          : `left with ${left} card${left === 1 ? '' : 's'}`,
+    mine: e.uid === bluff.value.me,
   }
 })
 
-const myPlace = computed(() => {
-  const at = (v.value?.finished ?? []).indexOf(bluff.value.me)
-  return at < 0 ? null : at + 1
-})
-const ordinal = (n) => ['', '1st', '2nd', '3rd'][n] ?? `${n}th`
+/** The three before it, so the table reads as a short running commentary. */
+const feed = computed(() =>
+  [...(v.value?.history ?? [])]
+    .reverse()
+    .map(narrate)
+    .filter(Boolean)
+    .slice(1, 4),
+)
+
 
 const headline = computed(() => {
   const view = v.value
@@ -250,15 +303,29 @@ const tilt = (i, n) => (n < 2 ? 0 : (i - (n - 1) / 2) * Math.min(3, 26 / n))
 
       <p
         v-if="latest"
-        class="mt-1 truncate font-display text-sm font-bold"
+        class="mt-1 font-display text-sm font-bold leading-snug"
         :class="latest.mine ? 'text-sunny' : 'text-white'"
       >
-        {{ latest.text }}
+        {{ latest.text
+        }}<span v-if="latest.tail" class="font-body font-semibold text-white/60">
+          · {{ latest.tail }}</span
+        >
       </p>
       <p v-else class="mt-1 font-display text-sm font-bold text-white/50">Nothing claimed yet.</p>
 
-      <p v-if="v.passStreak" class="mt-0.5 text-xs font-semibold text-white/55">
-        {{ v.passStreak }} of {{ v.order.length }} passed in a row — at {{ v.order.length }} the
+      <ul v-if="feed.length" class="mt-1 space-y-0.5">
+        <li
+          v-for="(line, i) in feed"
+          :key="i"
+          class="truncate text-xs font-semibold"
+          :class="i === 0 ? 'text-white/45' : 'text-white/30'"
+        >
+          {{ line }}
+        </li>
+      </ul>
+
+      <p v-if="v.passStreak" class="mt-1 text-xs font-semibold text-white/55">
+        {{ v.passStreak }} of {{ v.activeCount }} passed in a row — at {{ v.activeCount }} the
         table is cleared.
       </p>
     </div>

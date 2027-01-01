@@ -286,6 +286,58 @@ describe('the screens render', () => {
     wrapper.unmount()
   })
 
+  it('says out loud what just happened', async () => {
+    useShellStore().mode = 'local'
+    const wrapper = mount(App)
+    const s = useBluffStore()
+    s.settings.bots = 3
+    s.start()
+
+    const [x, y] = s.state.order.filter((u) => u !== s.me)
+    const seen = async (history) => {
+      s.state = { ...s.state, history }
+      await wrapper.vm.$nextTick()
+      return wrapper.text()
+    }
+    const nameOf = (uid) => s.seats[uid].name
+
+    expect(await seen([{ type: 'pass', uid: x }])).toContain(`${nameOf(x)} passed their turn`)
+    expect(await seen([{ type: 'play', uid: x, rank: 'K', count: 2 }])).toContain(
+      `${nameOf(x)} played 2 cards as Kings`,
+    )
+    expect(await seen([{ type: 'out', uid: y, place: 1 }])).toContain(
+      `${nameOf(y)} went out — 1st place`,
+    )
+    expect(await seen([{ type: 'end-proposed', uid: y }])).toContain(
+      `${nameOf(y)} wants to end this game`,
+    )
+    expect(
+      await seen([{ type: 'challenge', uid: x, accused: y, bluffing: true, picked: 5 }]),
+    ).toContain('caught bluffing, 5 cards')
+    expect(await seen([{ type: 'rank-ended', rank: '4', swept: 3 }])).toContain(
+      'Everyone passed — 3 cards cleared',
+    )
+    wrapper.unmount()
+  })
+
+  it('says how many cards a play left that player holding', async () => {
+    useShellStore().mode = 'local'
+    const wrapper = mount(App)
+    const s = useBluffStore()
+    s.settings.bots = 3
+    s.start()
+
+    const other = s.state.order.find((u) => u !== s.me)
+    s.state = {
+      ...s.state,
+      hands: { ...s.state.hands, [other]: [{ id: 'z1', rank: '2', suit: 'S' }] },
+      history: [{ type: 'play', uid: other, rank: '9', count: 3 }],
+    }
+    await wrapper.vm.$nextTick()
+    expect(wrapper.text()).toContain('left with 1 card')
+    wrapper.unmount()
+  })
+
   it('renders the winner screen with the final standings', async () => {
     useShellStore().mode = 'local'
     const wrapper = mount(App)
