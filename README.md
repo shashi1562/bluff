@@ -84,7 +84,7 @@ npm run dev
 npm test
 ```
 
-136 tests cover the deck, the deal, every rule above, bot legality across 40
+137 tests cover the deck, the deal, every rule above, bot legality across 40
 full games, the online patch layer against a rule-enforcing mock database, the
 race when several players call a bluff at once, playing out every place down
 to the last card-holder, the two-player end vote, and that no hidden card ever

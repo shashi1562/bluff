@@ -286,6 +286,58 @@ describe('the screens render', () => {
     wrapper.unmount()
   })
 
+  /**
+   * The defect this guards against: the cards in the fan overlap, and a
+   * selected one was raised above its neighbours. Its full width then sat on
+   * top of the next card and ate the taps meant for it, so after picking one
+   * card you could not pick the one beside it.
+   */
+  it('gives every card in the hand its own tap target', async () => {
+    useShellStore().mode = 'local'
+    const wrapper = mount(App)
+    const s = useBluffStore()
+    s.settings.bots = 3
+    s.start()
+    await wrapper.vm.$nextTick()
+
+    const px = (style, key) => Number(new RegExp(`${key}:\\s*([\\d.]+)px`).exec(style)?.[1] ?? 0)
+    const boxes = () =>
+      wrapper
+        .find('[aria-label="Your hand"]')
+        .findAll('button')
+        .map((b) => {
+          const style = b.attributes('style') ?? ''
+          return { left: px(style, 'left'), width: px(style, 'width') }
+        })
+
+    const before = boxes()
+    expect(before).toHaveLength(13)
+    // Each target must be sized deliberately. The broken version left the
+    // width implicit, so every card's button was a whole card wide and sat
+    // across its neighbours — a happy-dom click cannot feel that, but an
+    // absent width is the fingerprint of it.
+    for (const box of before) expect(box.width).toBeGreaterThan(0)
+    // And no card's target may reach into the next card's.
+    for (let i = 0; i < before.length - 1; i++) {
+      expect(before[i].left + before[i].width).toBeLessThanOrEqual(before[i + 1].left + 0.01)
+    }
+    // The last one is not covered by anything, so it gets the whole card.
+    expect(before.at(-1).width).toBeGreaterThan(before[0].width)
+
+    // Selecting one must not move or widen anybody's target.
+    s.state = { ...s.state, seat: s.state.order.indexOf(s.me), rank: null }
+    s.toggleCard(s.hand[4].id)
+    await wrapper.vm.$nextTick()
+    expect(s.selected).toHaveLength(1)
+    expect(boxes()).toEqual(before)
+
+    // And the card beside it still takes a tap.
+    await wrapper.find('[aria-label="Your hand"]').findAll('button')[5].trigger('click')
+    expect(s.selected).toHaveLength(2)
+    expect(s.selected).toContain(s.hand[5].id)
+    wrapper.unmount()
+  })
+
   it('heaps the pile in one place instead of laying it in a row', async () => {
     useShellStore().mode = 'local'
     const wrapper = mount(App)

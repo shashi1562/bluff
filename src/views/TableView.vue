@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue'
-import { RANKS, RANK_NAME } from '../lib/cards.js'
+import { RANKS, RANK_NAME, SUIT_NAME } from '../lib/cards.js'
 import PlayingCard from '../components/PlayingCard.vue'
 import PlayerAvatar from '../components/PlayerAvatar.vue'
 import PopButton from '../components/PopButton.vue'
@@ -165,16 +165,35 @@ const canCall = computed(
 )
 const opening = computed(() => bluff.value.myTurn && !v.value?.rank && !v.value?.pendingWin)
 
+/** The width of one card at size `lg`, which the fan geometry is built on. */
+const CARD_W = 74
+
 /**
  * The hand sits as one fanned deck rather than a row that scrolls away. The
  * overlap tightens as the hand grows, so it always stays in the same place.
  */
 const fan = computed(() => {
   const n = bluff.value.hand.length
-  if (!n) return { step: 0, width: 74 }
+  if (!n) return { step: 0, width: CARD_W }
   const step = Math.max(15, Math.min(34, Math.floor(260 / Math.max(1, n - 1))))
-  return { step, width: 74 + step * (n - 1) }
+  return { step, width: CARD_W + step * (n - 1) }
 })
+
+/**
+ * Each card gets its own strip to be tapped on, exactly as wide as the part
+ * of it you can see — the last card gets the whole width, since nothing
+ * covers it. The strips never overlap, so lifting a selected card cannot
+ * swallow the taps meant for the card beside it.
+ */
+const strip = (i) => {
+  const n = bluff.value.hand.length
+  return {
+    left: `${i * fan.value.step}px`,
+    width: `${i === n - 1 ? CARD_W : fan.value.step}px`,
+    // A selected card rises clear of the rest; the strips stay where they are.
+    zIndex: bluff.value.selected.includes(bluff.value.hand[i].id) ? 60 + i : i,
+  }
+}
 
 const tilt = (i, n) => (n < 2 ? 0 : (i - (n - 1) / 2) * Math.min(3, 26 / n))
 </script>
@@ -427,7 +446,7 @@ const tilt = (i, n) => (n < 2 ? 0 : (i - (n - 1) / 2) * Math.min(3, 26 / n))
 
       <div class="no-bar overflow-x-auto pb-1 pt-4">
         <div
-          class="relative mx-auto h-[116px]"
+          class="relative mx-auto h-[124px]"
           :style="{ width: `${fan.width}px` }"
           role="group"
           aria-label="Your hand"
@@ -436,21 +455,25 @@ const tilt = (i, n) => (n < 2 ? 0 : (i - (n - 1) / 2) * Math.min(3, 26 / n))
             v-for="(card, i) in bluff.hand"
             :key="card.id"
             type="button"
-            class="absolute top-0 origin-bottom transition-transform duration-150"
-            :style="{
-              left: `${i * fan.step}px`,
-              transform: `rotate(${tilt(i, bluff.hand.length)}deg)`,
-              zIndex: bluff.selected.includes(card.id) ? 50 + i : i,
-            }"
+            class="absolute bottom-0 top-0"
+            :style="strip(i)"
             :aria-pressed="bluff.selected.includes(card.id)"
+            :aria-label="`${RANK_NAME[card.rank] ?? card.rank} of ${SUIT_NAME[card.suit]}`"
             @click="bluff.toggleCard(card.id)"
           >
-            <PlayingCard
-              :card="card"
-              size="lg"
-              :selected="bluff.selected.includes(card.id)"
-              :dim="!bluff.myTurn || bluff.revealing"
-            />
+            <!-- The card itself overflows its strip and takes no taps of its
+                 own, so only the visible sliver is a target. -->
+            <span
+              class="pointer-events-none absolute bottom-0 left-0 block origin-bottom transition-transform duration-150"
+              :style="{ transform: `rotate(${tilt(i, bluff.hand.length)}deg)` }"
+            >
+              <PlayingCard
+                :card="card"
+                size="lg"
+                :selected="bluff.selected.includes(card.id)"
+                :dim="!bluff.myTurn || bluff.revealing"
+              />
+            </span>
           </button>
         </div>
       </div>
