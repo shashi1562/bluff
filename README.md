@@ -65,18 +65,56 @@ npm run dev
 npm test
 ```
 
-71 tests cover the deck, the deal, every rule above, the bot legality across
-40 full games, and that no hidden card ever reaches the wrong player.
+105 tests cover the deck, the deal, every rule above, bot legality across 40
+full games, the online patch layer against a rule-enforcing mock database, and
+that no hidden card ever reaches the wrong player — locally or online.
 
 ## Online play
 
-**Not wired up yet.** The game is fully playable against bots on one device.
-The room plumbing (`src/lib/room.js`, `src/lib/sweep.js`, the scripts) came
-across from `who-am-i` and is waiting for a Bluff transport.
+Everyone on their own phone. One player opens a room, reads the six-letter
+code out, and the rest join. The host picks the decks, can fill empty seats
+with bots, and deals. There is a chat panel at the table. `?demo=1` runs a
+room against bots on one device, on an in-memory server.
 
-The Realtime Database rules for it are written and shaped for this game —
-`hands/$uid` readable only by its owner, `pile` readable only by the player
-named to collect it — but **they are not published**. Verify with:
+### How a hand stays hidden without a server
+
+There is no server process — just Realtime Database rules — so the design has
+to make the rules do the work:
+
+- `hands/$uid` is readable **only by its owner**. Not by the host, not by
+  anyone. A player's browser computes its own move from its own hand and the
+  public table, and writes only the paths that change.
+- The cards behind a claim live at `play`, sealed while `table/phase` is
+  `play`. A challenge is therefore **three steps**: the challenger says so out
+  loud, which flips the phase and unseals the cards *for everyone at once*;
+  the outcome is then a pure function of public data, so every device agrees;
+  and finally the loser — the only one the rules let read `pile` — folds it
+  into their hand. Reading cards that are about to be yours leaks nothing.
+- Bots keep their cards at `botHands`, readable by the host, who plays them.
+  A bot is handed the same `publicView` a person gets.
+- Turn handover runs as a transaction on `table`, so two people tapping at the
+  same instant cannot both spend the turn.
+
+`src/lib/onlineRoom.js` holds that as pure patch functions, and
+`src/lib/mockTransport.js` is an in-memory database that **enforces the same
+read rules**, so the tests prove a refusal is really a refusal rather than
+assuming it.
+
+### What this does not do
+
+Whoever deals has to write every hand, so a **modified host client could keep
+what it dealt**. The rules stop it reading any of them back afterwards, and
+stop every other player outright, but closing that gap properly needs an
+authoritative server — Cloud Functions, a paid plan and a deploy step. A
+stock client cannot see another hand; a tampered host at deal time can.
+It is a friends-around-a-table guarantee, not a casino one.
+
+If an absent player is the one who has to pick the pile up, the room waits for
+them: the rules will not show their cards to anyone else, the host included.
+
+### Rules
+
+The rules are written for this shape but **not published**:
 
 ```sh
 DRY_RUN=1 npm run rules:publish   # see what would go up

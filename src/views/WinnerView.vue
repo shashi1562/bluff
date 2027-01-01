@@ -1,17 +1,26 @@
 <script setup>
 import { computed, onMounted } from 'vue'
 import confetti from 'canvas-confetti'
-import { useBluffStore } from '../stores/bluff.js'
 import PlayerAvatar from '../components/PlayerAvatar.vue'
 import PopButton from '../components/PopButton.vue'
 import Icon from '../components/Icon.vue'
 
-const bluff = useBluffStore()
+/**
+ * Shared by the local game and an online room: `again` is what the primary
+ * button does, which is the only thing the two genuinely disagree about.
+ */
+const props = defineProps({
+  source: { type: Object, required: true },
+  againLabel: { type: String, default: 'Play again' },
+  backLabel: { type: String, default: 'Change the table' },
+})
+const emit = defineEmits(['again', 'back'])
 
-const winner = computed(() => bluff.state?.winner ?? null)
-const iWon = computed(() => winner.value === bluff.me)
+const bluff = computed(() => props.source)
+const winner = computed(() => props.source.view?.winner ?? null)
+const iWon = computed(() => winner.value === props.source.me)
 const name = computed(() =>
-  iWon.value ? 'You' : (bluff.seats[winner.value]?.name ?? 'Somebody'),
+  iWon.value ? 'You' : (props.source.seats[winner.value]?.name ?? 'Somebody'),
 )
 
 /** Some environments hand back a canvas with no 2D context; confetti then
@@ -25,7 +34,7 @@ function canvasWorks() {
 }
 
 onMounted(() => {
-  if (bluff.muted || !canvasWorks()) return
+  if (props.source.muted || !canvasWorks()) return
   confetti({ particleCount: 90, spread: 70, origin: { y: 0.35 }, disableForReducedMotion: true })
 })
 </script>
@@ -74,11 +83,11 @@ onMounted(() => {
     </div>
 
     <div class="mt-auto w-full pb-4 pt-6 safe-b">
-      <PopButton tone="sunny" size="lg" block @click="bluff.start()">
-        <Icon name="play" :size="22" /> Play again
+      <PopButton tone="sunny" size="lg" block @click="emit('again')">
+        <Icon name="play" :size="22" /> {{ againLabel }}
       </PopButton>
-      <PopButton tone="lilac" size="md" block class="mt-2" @click="bluff.quit()">
-        Change the table
+      <PopButton tone="lilac" size="md" block class="mt-2" @click="emit('back')">
+        {{ backLabel }}
       </PopButton>
     </div>
   </div>

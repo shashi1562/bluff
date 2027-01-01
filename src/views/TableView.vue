@@ -1,35 +1,40 @@
 <script setup>
 import { computed } from 'vue'
-import { useBluffStore } from '../stores/bluff.js'
 import { RANKS, RANK_NAME } from '../lib/cards.js'
 import PlayingCard from '../components/PlayingCard.vue'
 import PlayerAvatar from '../components/PlayerAvatar.vue'
 import PopButton from '../components/PopButton.vue'
 import Icon from '../components/Icon.vue'
 
-const bluff = useBluffStore()
-const v = computed(() => bluff.view)
+/**
+ * One table, two games behind it. `source` is whichever store is driving —
+ * the local one with its bots, or the online room — and both expose the same
+ * handful of names, so this file never learns which it is talking to.
+ */
+const props = defineProps({ source: { type: Object, required: true } })
+const bluff = computed(() => props.source)
+const v = computed(() => props.source.view)
 
 /** The face-down stack in the middle, capped so a huge pile still fits. */
 const pileCards = computed(() => Math.min(v.value?.pileCount ?? 0, 6))
 
 const claimWord = computed(() => {
-  const r = bluff.activeRank
+  const r = bluff.value.activeRank
   return r ? (RANK_NAME[r] ?? r) : ''
 })
 
 const headline = computed(() => {
   const view = v.value
   if (!view) return ''
-  if (bluff.revealing) return view.reveal.bluffing ? 'Caught bluffing!' : 'That was honest.'
+  if (bluff.value.revealing) return view.reveal.bluffing ? 'Caught bluffing!' : 'That was honest.'
   if (view.pendingWin) {
-    const who = bluff.seats[view.pendingWin]?.name ?? 'They'
-    return view.pendingWin === bluff.me
+    const who = bluff.value.seats[view.pendingWin]?.name ?? 'They'
+    return view.pendingWin === bluff.value.me
       ? 'Your last card is down — can they call it?'
       : `${who} is out of cards. Call it or let it go.`
   }
-  if (!bluff.myTurn) {
-    const who = bluff.seats[view.turnUid]?.name ?? ''
+  if (!bluff.value.myTurn) {
+    const who = bluff.value.seats[view.turnUid]?.name ?? ''
     return `${who} is thinking…`
   }
   if (!view.rank) return 'Your turn — open with any rank.'
@@ -40,7 +45,7 @@ const lastLine = computed(() => {
   const h = v.value?.history ?? []
   for (let i = h.length - 1; i >= 0; i--) {
     const e = h[i]
-    const who = (uid) => (uid === bluff.me ? 'You' : (bluff.seats[uid]?.name ?? '?'))
+    const who = (uid) => (uid === bluff.value.me ? 'You' : (bluff.value.seats[uid]?.name ?? '?'))
     if (e.type === 'play') {
       return `${who(e.uid)} put down ${e.count} × ${RANK_NAME[e.rank] ?? e.rank}`
     }
@@ -55,15 +60,21 @@ const lastLine = computed(() => {
   return 'Cards dealt.'
 })
 
-const canPass = computed(() => bluff.myTurn && !bluff.revealing && v.value?.legal.includes('pass'))
-const canCall = computed(
-  () => bluff.myTurn && !bluff.revealing && v.value?.legal.includes('challenge'),
+const canPass = computed(
+  () => bluff.value.myTurn && !bluff.value.revealing && v.value?.legal.includes('pass'),
 )
-const opening = computed(() => bluff.myTurn && !v.value?.rank && !v.value?.pendingWin)
+const canCall = computed(
+  () => bluff.value.myTurn && !bluff.value.revealing && v.value?.legal.includes('challenge'),
+)
+const opening = computed(
+  () => bluff.value.myTurn && !v.value?.rank && !v.value?.pendingWin,
+)
 </script>
 
 <template>
-  <div v-if="v" class="flex flex-1 flex-col">
+  <div v-if="v" class="relative flex flex-1 flex-col">
+    <slot name="chat" />
+
     <!-- Opponents --------------------------------------------------------- -->
     <div class="flex justify-center gap-2">
       <div
@@ -80,11 +91,18 @@ const opening = computed(() => bluff.myTurn && !v.value?.rank && !v.value?.pendi
             >{{ o.cards }}</span
           >
         </span>
-        <span class="max-w-full truncate font-display text-xs font-bold text-white">{{
-          o.name
-        }}</span>
         <span
-          v-if="o.pendingWin"
+          class="max-w-full truncate font-display text-xs font-bold"
+          :class="o.online === false ? 'text-white/40' : 'text-white'"
+          >{{ o.name }}</span
+        >
+        <span
+          v-if="o.online === false"
+          class="rounded-full bg-white/20 px-1.5 text-[0.6rem] font-bold text-white/70"
+          >away</span
+        >
+        <span
+          v-else-if="o.pendingWin"
           class="rounded-full bg-coral px-1.5 text-[0.6rem] font-bold text-white"
           >OUT?</span
         >

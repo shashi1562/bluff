@@ -96,8 +96,16 @@
           }
         },
 
+        "botHands": {
+          ".read": "auth != null && root.child('bluffRooms').child($code).child('meta/hostId').val() == auth.uid"
+        },
+
+        "play": {
+          ".read": "auth != null && root.child('bluffRooms').child($code).child('table/phase').val() != 'play'"
+        },
+
         "pile": {
-          ".read": "auth != null && root.child('bluffRooms').child($code).child('table/collector').val() == auth.uid"
+          ".read": "auth != null && (root.child('bluffRooms').child($code).child('table/collector').val() == auth.uid || (root.child('bluffRooms').child($code).child('meta/hostId').val() == auth.uid && root.child('bluffRooms').child($code).child('players').child(root.child('bluffRooms').child($code).child('table/collector').val()).child('bot').val() == true))"
         }
       }
     }

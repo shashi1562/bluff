@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import { useBluffStore } from '../stores/bluff.js'
+import { useShellStore } from '../stores/shell.js'
 import { DIFFICULTIES } from '../lib/bots.js'
 import { MIN_PLAYERS } from '../lib/bluff.js'
 import PopButton from '../components/PopButton.vue'
@@ -9,6 +10,7 @@ import PlayingCard from '../components/PlayingCard.vue'
 import Icon from '../components/Icon.vue'
 
 const bluff = useBluffStore()
+const shell = useShellStore()
 
 const DECKS = [
   { v: 1, l: '1 deck', n: '52 cards' },
@@ -143,6 +145,13 @@ const perHand = computed(() =>
       <p class="mt-3 text-center text-xs font-semibold text-white/55">
         Whoever holds the Ace of Spades goes first.
       </p>
+      <button
+        type="button"
+        class="mt-4 w-full text-center text-sm font-bold text-white/70 underline underline-offset-4"
+        @click="shell.mode = 'online'"
+      >
+        Play online with friends instead
+      </button>
     </div>
   </div>
 </template>

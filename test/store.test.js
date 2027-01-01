@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { mount } from '@vue/test-utils'
 import { useBluffStore } from '../src/stores/bluff.js'
+import { useShellStore } from '../src/stores/shell.js'
 import App from '../src/App.vue'
 
 beforeEach(() => {
@@ -161,7 +162,15 @@ describe('the game store', () => {
 })
 
 describe('the screens render', () => {
+  it('opens on the online room by default', () => {
+    const wrapper = mount(App)
+    expect(wrapper.text()).toContain('Open a room')
+    expect(wrapper.text()).toContain('BLUFF')
+    wrapper.unmount()
+  })
+
   it('mounts the home screen and deals into the table', async () => {
+    useShellStore().mode = 'local'
     const wrapper = mount(App)
     expect(wrapper.text()).toContain('BLUFF')
 
@@ -176,6 +185,7 @@ describe('the screens render', () => {
   })
 
   it('renders the winner screen with the final standings', async () => {
+    useShellStore().mode = 'local'
     const wrapper = mount(App)
     const s = useBluffStore()
     s.start()

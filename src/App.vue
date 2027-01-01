@@ -1,19 +1,72 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { useBluffStore } from './stores/bluff.js'
+import { useRoomStore } from './stores/room.js'
+import { useShellStore } from './stores/shell.js'
 import Icon from './components/Icon.vue'
 import HomeView from './views/HomeView.vue'
 import TableView from './views/TableView.vue'
 import WinnerView from './views/WinnerView.vue'
+import HomeOnline from './views/online/HomeOnline.vue'
+import LobbyView from './views/online/LobbyView.vue'
+import OnlineTable from './views/online/OnlineTable.vue'
 
 const bluff = useBluffStore()
+const room = useRoomStore()
+const shell = useShellStore()
 
-const views = { home: HomeView, table: TableView, over: WinnerView }
-const current = computed(() => views[bluff.phase] ?? HomeView)
-const inGame = computed(() => bluff.phase !== 'home')
+const online = computed(() => shell.mode === 'online')
+const store = computed(() => (online.value ? room : bluff))
+const phase = computed(() => store.value.phase)
 
-onMounted(() => bluff.init())
-onBeforeUnmount(() => bluff.stop())
+const localViews = { home: HomeView, table: TableView, over: WinnerView }
+const onlineViews = { home: HomeOnline, lobby: LobbyView, table: OnlineTable, over: WinnerView }
+const current = computed(() =>
+  online.value ? (onlineViews[phase.value] ?? HomeOnline) : (localViews[phase.value] ?? HomeView),
+)
+
+const inGame = computed(() => phase.value !== 'home')
+const muted = computed(() => store.value.muted)
+
+/**
+ * Only the screens that take a store get one. Spreading it over every view
+ * would land the object on a root element as a stringified attribute.
+ */
+const viewProps = computed(() => {
+  if (phase.value === 'over') {
+    return {
+      source: store.value,
+      againLabel: online.value && !room.isHost ? 'Back to the room' : 'Play again',
+      backLabel: online.value ? 'Leave the room' : 'Change the table',
+    }
+  }
+  if (phase.value === 'table' && !online.value) return { source: bluff }
+  return {}
+})
+
+function leave() {
+  if (online.value) room.leave()
+  else bluff.quit()
+}
+
+function again() {
+  // Online, "play again" means dealing the same room a fresh hand; the host
+  // is the only one who can, so everyone else goes back to the lobby.
+  if (!online.value) return bluff.start()
+  if (room.isHost) return room.start()
+  room.phase = 'lobby'
+}
+
+onMounted(() => {
+  bluff.init()
+  room.init()
+  // A ?demo=1 link is an invitation to play against bots right away.
+  if (room.demo) room.create()
+})
+onBeforeUnmount(() => {
+  bluff.stop()
+  room.teardown()
+})
 </script>
 
 <template>
@@ -26,30 +79,47 @@ onBeforeUnmount(() => bluff.stop())
         v-if="inGame"
         type="button"
         class="grid h-10 w-10 place-items-center glass text-lg"
-        aria-label="Leave the game"
-        @click="bluff.quit()"
+        :aria-label="online ? 'Leave the room' : 'Leave the game'"
+        @click="leave"
       >
         <Icon name="exit" :size="20" />
       </button>
       <span v-else class="pill bg-white/20 text-white">
-        <Icon name="cards" :size="16" /> 3–8 players
+        <Icon :name="online ? 'globe' : 'cards'" :size="16" />
+        {{ online ? 'Online' : 'Bots' }} · 3–8
       </span>
 
-      <span v-if="inGame && bluff.view" class="pill bg-white/20 text-white">
-        {{ bluff.view.order.length }} players · {{ bluff.settings.decks }}
-        deck<span v-if="bluff.settings.decks !== 1">s</span>
+      <div v-if="online && inGame" class="flex min-w-0 flex-1 items-center justify-center gap-2">
+        <span class="pill bg-white/20 text-white">
+          Room <strong class="tracking-widest text-sunny">{{ room.code }}</strong>
+        </span>
+        <span class="pill bg-white/20 text-white">
+          <span class="h-2 w-2 rounded-full bg-grass" />
+          {{ room.order.length }}
+        </span>
+      </div>
+      <span v-else-if="inGame && store.view" class="pill bg-white/20 text-white">
+        {{ store.view.order.length }} players · {{ store.view.decks }}
+        deck<span v-if="store.view.decks !== 1">s</span>
       </span>
 
       <button
         type="button"
         class="grid h-10 w-10 place-items-center glass text-base"
-        :aria-pressed="bluff.muted"
-        :aria-label="bluff.muted ? 'Unmute' : 'Mute'"
-        @click="bluff.setMute(!bluff.muted)"
+        :aria-pressed="muted"
+        :aria-label="muted ? 'Unmute' : 'Mute'"
+        @click="store.setMute(!muted)"
       >
-        <Icon :name="bluff.muted ? 'volume-x' : 'volume'" :size="19" />
+        <Icon :name="muted ? 'volume-x' : 'volume'" :size="19" />
       </button>
     </header>
+
+    <p
+      v-if="online && room.demo && inGame"
+      class="mb-2 rounded-xl bg-black/20 px-3 py-1.5 text-center text-[0.7rem] font-semibold text-white/70"
+    >
+      Demo mode — the other players are bots on this device
+    </p>
 
     <main class="flex flex-1 flex-col">
       <Transition
@@ -59,7 +129,13 @@ onBeforeUnmount(() => bluff.stop())
         leave-active-class="transition duration-150 ease-in"
         leave-to-class="opacity-0 -translate-y-2"
       >
-        <component :is="current" :key="bluff.phase" />
+        <component
+          :is="current"
+          :key="`${shell.mode}-${phase}`"
+          v-bind="viewProps"
+          @again="again"
+          @back="leave"
+        />
       </Transition>
     </main>
   </div>
