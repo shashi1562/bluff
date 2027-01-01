@@ -27,8 +27,16 @@ const ink = computed(() => (red.value ? 'text-[#E0453F]' : 'text-[#1F1B33]'))
 </script>
 
 <template>
+  <!--
+    No position utility on the root, deliberately. A caller that needs to
+    place a card gives it `absolute`, and Tailwind emits `.relative` after
+    `.absolute`, so a `relative` here would quietly win and drop the card
+    back into normal flow — which is how a fanned pile ends up wrapping
+    across the table instead of stacking on it. The positioning context the
+    face and back need lives on the inner span instead.
+  -->
   <span
-    class="relative inline-block shrink-0 select-none overflow-hidden bg-white transition-transform duration-150"
+    class="inline-block shrink-0 select-none overflow-hidden bg-white transition-transform duration-150"
     :class="[
       s.r,
       selected ? 'shadow-float ring-[3px] ring-sunny' : 'shadow-[0_4px_10px_-2px_rgba(26,16,60,0.45)]',
@@ -38,6 +46,7 @@ const ink = computed(() => (red.value ? 'text-[#E0453F]' : 'text-[#1F1B33]'))
     :aria-label="label"
     role="img"
   >
+    <span class="relative block h-full w-full">
     <!-- Face -------------------------------------------------------------- -->
     <template v-if="face && card">
       <!-- index, top left -->
@@ -96,6 +105,7 @@ const ink = computed(() => (red.value ? 'text-[#E0453F]' : 'text-[#1F1B33]'))
           :style="{ width: `${s.mini + 4}px`, height: `${s.mini + 4}px` }"
         />
       </span>
+    </span>
     </span>
   </span>
 </template>

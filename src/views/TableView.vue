@@ -53,12 +53,14 @@ const fanned = computed(() => {
   const total = v.value?.pileCount ?? 0
   const n = Math.min(total, 7)
   if (!n) return []
-  // Sized so the widest fan still sits inside its 170x136 box, and that box
-  // inside the felt: a card turned 26deg has a bounding box of about 112x126,
-  // which leaves very little room to play with.
-  const spread = Math.min(40, 8 * n)
+  // Cards land on top of one another, turned a little further each time,
+  // rather than spreading out along a line. The numbers are chosen against
+  // the arithmetic: a card turned 28deg has a bounding box of about 114x127,
+  // so the widest fan reaches 87x66 from the middle and the 180x140 box below
+  // holds it — which in turn sits inside the felt at every height.
+  const spread = Math.min(44, 9 * n)
   const stepDeg = n > 1 ? spread / (n - 1) : 0
-  const radius = 46
+  const radius = 58
 
   return Array.from({ length: n }, (_, i) => {
     const deg = -spread / 2 + i * stepDeg
@@ -245,7 +247,7 @@ const curve = (i, n) => {
 
       <!-- what is on the table -->
       <div class="absolute inset-x-0 top-[46%] flex -translate-y-1/2 flex-col items-center">
-        <div class="relative h-[136px] w-[170px]">
+        <div class="relative h-[140px] w-[180px]">
           <TransitionGroup
             enter-active-class="transition duration-300 ease-out"
             enter-from-class="opacity-0 -translate-y-6 scale-105"

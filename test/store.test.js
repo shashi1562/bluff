@@ -372,8 +372,8 @@ describe('the screens render', () => {
     const CARD_W = 74
     const CARD_H = 104
     // The box the fan is allowed to occupy, from the template.
-    const BOX_W = 170
-    const BOX_H = 136
+    const BOX_W = 180
+    const BOX_H = 140
 
     const backs = wrapper.findAll('[aria-label="Face-down card"]')
     expect(backs.length).toBeGreaterThan(0)
@@ -399,6 +399,37 @@ describe('the screens render', () => {
       const h = Math.abs(CARD_W * Math.sin(r)) + Math.abs(CARD_H * Math.cos(r))
       expect(Math.abs(dx) + w / 2).toBeLessThanOrEqual(BOX_W / 2)
       expect(Math.abs(dy) + h / 2).toBeLessThanOrEqual(BOX_H / 2)
+    }
+  })
+
+  /**
+   * The defect this guards against: PlayingCard carried `relative` on its
+   * root, and the pile asks for `absolute`. Tailwind emits `.relative` after
+   * `.absolute`, so `relative` won on specificity-by-order and every card
+   * dropped back into normal flow — wrapping across the felt and hanging off
+   * the bottom of the table instead of stacking in the middle of it.
+   */
+  it('stacks the pile rather than letting it flow across the table', async () => {
+    useShellStore().mode = 'local'
+    const wrapper = mount(App)
+    const s = useBluffStore()
+    s.settings.bots = 3
+    s.start()
+    s.state = {
+      ...s.state,
+      pile: Array.from({ length: 5 }, (_, i) => ({ id: `p${i}`, rank: '4', suit: 'S' })),
+    }
+    await wrapper.vm.$nextTick()
+
+    const backs = wrapper.findAll('[aria-label="Face-down card"]')
+    expect(backs).toHaveLength(5)
+    for (const back of backs) {
+      const classes = back.classes()
+      expect(classes).toContain('absolute')
+      // The one that fought it. If this comes back, the pile flows again.
+      expect(classes).not.toContain('relative')
+      expect(classes).toContain('left-1/2')
+      expect(classes).toContain('top-1/2')
     }
   })
 
