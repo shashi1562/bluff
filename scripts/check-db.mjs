@@ -108,6 +108,47 @@ await mustNotRead(`hands/${OTHER}`, "another player's hand")
 await mustNotRead('hands', 'the whole hands node would expose every hand')
 await mustNotRead('pile', 'the pile, while nobody is collecting it')
 
+// The cards behind a claim are sealed until somebody calls the bluff. This is
+// the rule the whole game rests on: if a challenger could read them before
+// deciding, there would be nothing to decide.
+try {
+  await set(at('play'), { uid: OTHER, rank: '3', count: 2, cards: [{ id: '0AS', rank: 'A', suit: 'S' }] })
+  await set(at('table/phase'), 'play')
+  await mustNotRead('play', 'the claim is sealed while the phase is play')
+  await set(at('table/phase'), 'reveal')
+  await mustRead('play', 'a challenge has been called, so it is public')
+  await set(at('table/phase'), 'settle')
+  await mustRead('play', 'still public while the pile is settling')
+  await set(at('table/phase'), 'play')
+} catch (e) {
+  bad('sealing the claim behind table/phase', e)
+}
+
+// Bot hands belong to whoever is hosting, who has to play them. Nobody else.
+try {
+  await set(at('botHands'), { 'bot-1': [{ id: '0KH', rank: 'K', suit: 'H' }] })
+  await mustRead('botHands', 'you are the host, and you play the bots')
+  await set(at('meta/hostId'), OTHER)
+  await mustNotRead('botHands', 'somebody else is hosting')
+  await set(at('meta/hostId'), uid)
+} catch (e) {
+  bad('bot hands follow the host', e)
+}
+
+// The host may pick a pile up on a bot's behalf, because a bot has no browser
+// and no privacy — but never on behalf of an absent person.
+try {
+  await set(at(`players/${OTHER}`), { name: 'other', joinedAt: Date.now(), online: false })
+  await set(at('table/collector'), OTHER)
+  await mustNotRead('pile', 'the collector is a person who is simply away')
+  await set(at(`players/bot-1`), { name: 'bot', joinedAt: Date.now(), online: true, bot: true })
+  await set(at('table/collector'), 'bot-1')
+  await mustRead('pile', 'the collector is a bot and you are its host')
+  await set(at('table/collector'), null)
+} catch (e) {
+  bad('collecting on behalf of a bot', e)
+}
+
 // The one moment the pile may be read: you are the player picking it up.
 try {
   await set(at('table/collector'), uid)

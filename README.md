@@ -137,13 +137,19 @@ them: the rules will not show their cards to anyone else, the host included.
 
 ### Rules
 
-The rules are written for this shape but **not published**:
+**Published and verified on 2027-01-01**, so online rooms work. To change them:
 
 ```sh
 DRY_RUN=1 npm run rules:publish   # see what would go up
-npm run rules:publish             # must be run by hand, in a real terminal
+npm run rules:publish
 node scripts/check-db.mjs         # proves the private paths really are private
 ```
+
+`check-db.mjs` asserts the **refusals**, not just the writes: a rule that is
+accidentally too generous is invisible from inside the game and this is what
+catches it. It covers every private path — another player's hand, the whole
+`hands` node, the sealed claim at each phase, `botHands` for a non-host, and
+the pile both for the named collector and for a host standing in for a bot.
 
 A rules deploy replaces the **whole** project ruleset, so `database.rules.json`
 here carries every game sharing the `guessmynum` Firebase project — CineGuess,
