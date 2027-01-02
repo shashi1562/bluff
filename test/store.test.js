@@ -4,6 +4,12 @@ import { mount } from '@vue/test-utils'
 import { useBluffStore } from '../src/stores/bluff.js'
 import { useShellStore } from '../src/stores/shell.js'
 import App from '../src/App.vue'
+import { RANKS } from '../src/lib/cards.js'
+
+/** The width the hand lays itself out against before anything measures it. */
+const HAND_W = 344
+/** Rendered text, with its line breaks flattened, for matching a phrase. */
+const flat = (text) => text.replace(/\s+/g, ' ')
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -245,7 +251,7 @@ describe('the screens render', () => {
     await wrapper.vm.$nextTick()
 
     expect(s.phase).toBe('table')
-    expect(wrapper.text()).toContain('Your hand')
+    expect(flat(wrapper.text())).toContain('Hand ·')
     wrapper.unmount()
   })
 
@@ -262,7 +268,7 @@ describe('the screens render', () => {
     expect(s.spectating).toBe(true)
     expect(wrapper.text()).toContain('You finished 1st')
     expect(wrapper.text()).toContain('still playing for the next place')
-    expect(wrapper.text()).not.toContain('Your hand')
+    expect(flat(wrapper.text())).not.toContain('Hand ·')
     wrapper.unmount()
   })
 
@@ -303,16 +309,18 @@ describe('the screens render', () => {
     s.start()
     await wrapper.vm.$nextTick()
 
-    const CARD_W = 74
     const px = (style, key) => Number(new RegExp(`${key}:\\s*([\\d.]+)px`).exec(style)?.[1] ?? 0)
-    const boxes = () =>
+    // The hand is laid in rows; each row tiles on its own.
+    const rows = () =>
       wrapper
         .find('[aria-label="Your hand"]')
-        .findAll('button')
-        .map((b) => {
-          const style = b.attributes('style') ?? ''
-          return { left: px(style, 'left'), width: px(style, 'width') }
-        })
+        .findAll('[role="group"] > div')
+        .map((row) =>
+          row.findAll('button').map((b) => {
+            const style = b.attributes('style') ?? ''
+            return { left: px(style, 'left'), width: px(style, 'width') }
+          }),
+        )
 
     const tiles = (list) => {
       for (const box of list) expect(box.width).toBeGreaterThan(0)
@@ -322,32 +330,70 @@ describe('the screens render', () => {
       }
     }
 
-    const before = boxes()
-    expect(before).toHaveLength(13)
-    tiles(before)
-    expect(before.at(-1).width).toBe(CARD_W)
+    const before = rows()
+    expect(before.length).toBeGreaterThan(0)
+    expect(before.flat()).toHaveLength(13)
+    for (const row of before) tiles(row)
 
-    // Now pick one in the middle, as you would mid-game.
+    // Now pick one in the middle of the first row, as you would mid-game.
     s.state = { ...s.state, seat: s.state.order.indexOf(s.me), rank: null }
-    s.toggleCard(s.hand[5].id)
+    const pick = 2
+    s.toggleCard(s.hand[pick].id)
     await wrapper.vm.$nextTick()
 
-    const after = boxes()
-    tiles(after)
-    // The picked card gets a whole card's width, so it hides nobody.
-    expect(after[5].width).toBeGreaterThanOrEqual(CARD_W)
-    // The cards after it have moved along rather than disappeared beneath it.
-    expect(after[6].left).toBeGreaterThanOrEqual(after[5].left + CARD_W)
-    for (let i = 6; i < after.length; i++) {
-      expect(after[i].left).toBeGreaterThan(before[i].left)
-    }
-    // The ones before it have not moved at all.
-    for (let i = 0; i <= 5; i++) expect(after[i].left).toBe(before[i].left)
+    const after = rows()
+    for (const row of after) tiles(row)
+
+    // The picked card opens a gap behind it, so it hides nobody: its strip is
+    // wider than the plain ones beside it.
+    const row0 = after[0]
+    expect(row0[pick].width).toBeGreaterThan(row0[pick - 1].width)
+    expect(row0[pick + 1].left).toBeGreaterThan(row0[pick].left + row0[pick - 1].width)
 
     // And the card immediately after the lifted one still takes a tap.
-    await wrapper.find('[aria-label="Your hand"]').findAll('button')[6].trigger('click')
+    await wrapper
+      .find('[aria-label="Your hand"]')
+      .findAll('button')
+      [pick + 1].trigger('click')
     expect(s.selected).toHaveLength(2)
-    expect(s.selected).toContain(s.hand[6].id)
+    expect(s.selected).toContain(s.hand[pick + 1].id)
+    wrapper.unmount()
+  })
+
+  /**
+   * The whole point of laying the hand in rows: a hand of any size is held
+   * entirely on screen. Nothing is parked off the right-hand edge behind a
+   * sideways scroll, where a card you cannot see is a card you will not play.
+   */
+  it('holds the whole hand on screen, however many cards it runs to', async () => {
+    useShellStore().mode = 'local'
+    const wrapper = mount(App)
+    const s = useBluffStore()
+    s.settings.bots = 3
+    s.settings.decks = 2
+    s.start()
+
+    for (const n of [13, 26, 40, 60]) {
+      const deck = Array.from({ length: n }, (_, i) => ({
+        id: `h${i}`,
+        rank: RANKS[i % RANKS.length],
+        suit: 'S',
+      }))
+      s.state = { ...s.state, hands: { ...s.state.hands, [s.me]: deck } }
+      await wrapper.vm.$nextTick()
+
+      const group = wrapper.find('[aria-label="Your hand"]')
+      // Nothing in the tray scrolls sideways.
+      expect(group.attributes('class') ?? '').not.toContain('overflow-x')
+      expect(group.findAll('button')).toHaveLength(n)
+
+      // Every row is laid inside the width the tray was measured at.
+      const widths = group
+        .findAll('[role="group"] > div')
+        .map((row) => Number(/width:\s*([\d.]+)px/.exec(row.attributes('style') ?? '')?.[1] ?? 0))
+      expect(widths.length).toBeGreaterThan(0)
+      for (const w of widths) expect(w).toBeLessThanOrEqual(HAND_W)
+    }
     wrapper.unmount()
   })
 
@@ -470,10 +516,10 @@ describe('the screens render', () => {
     const text = wrapper.text()
     // The declared rank is named in full, not as a bare letter.
     expect(text).toContain('Rank Three')
-    // The pile total is said twice over: on the felt and in the panel.
-    expect(text).toContain('6 cards on table')
+    // The pile total is said twice over: on the heap itself and in the panel.
+    expect(text).toContain('6 cards')
     expect(text).toContain('On the table')
-    expect(text).toContain('Your hand')
+    expect(flat(text)).toContain('Hand · 13')
 
     // Every opponent is seated by coordinate, not stacked in a row.
     for (const o of s.opponents) {
@@ -488,11 +534,11 @@ describe('the screens render', () => {
   })
 
   /**
-   * The hand tray is pushed to the bottom with `mt-auto`, which collapses to
-   * nothing the moment the screen is full — and then the commentary panel and
-   * the hand tray sit flush against each other with no seam between them.
+   * The table is one screen and stays one screen. Everything is sized to fit
+   * rather than left to run off the bottom, because a card game you have to
+   * scroll is a card game you cannot read while you play it.
    */
-  it('always leaves a gap between the commentary and the hand', async () => {
+  it('fits the whole game on one screen, with nothing left to scroll', async () => {
     useShellStore().mode = 'local'
     const wrapper = mount(App)
     const s = useBluffStore()
@@ -500,16 +546,24 @@ describe('the screens render', () => {
     s.start()
     await wrapper.vm.$nextTick()
 
-    // Everything between the felt and the hand carries its own bottom margin.
-    const middle = wrapper.findAll('div').find((d) => d.classes().includes('mb-4'))
-    expect(middle).toBeTruthy()
-    expect(middle.text()).toContain('On the table')
-    // ...and the hand is outside it, so the margin actually separates them.
-    expect(middle.text()).not.toContain('Your hand')
+    // The shell is exactly one screen tall and clips rather than scrolls.
+    const shell = wrapper.findAll('div').find((d) => d.classes().includes('h-[100svh]'))
+    expect(shell).toBeTruthy()
+    expect(shell.classes()).toContain('overflow-hidden')
+    expect(shell.classes()).not.toContain('min-h-[100svh]')
 
-    const tray = wrapper.findAll('div').find((d) => d.classes().includes('mt-auto'))
+    // The table gives up its room first: it is the part that scales.
+    const stage = wrapper.findAll('div').find((d) => /scale\(/.test(d.attributes('style') ?? ''))
+    expect(stage).toBeTruthy()
+
+    // The panels around it hold their size instead of being squeezed away.
+    const tray = wrapper
+      .findAll('div')
+      .find((d) => d.classes().includes('shrink-0') && flat(d.text()).includes('Hand ·'))
     expect(tray).toBeTruthy()
-    expect(tray.text()).toContain('Your hand')
+    const panel = wrapper.findAll('div').find((d) => d.classes().includes('shrink-0') && d.text().includes('On the table'))
+    expect(panel).toBeTruthy()
+    expect(panel.text()).not.toContain('Hand ·')
     wrapper.unmount()
   })
 

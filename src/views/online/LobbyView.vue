@@ -28,7 +28,7 @@ async function copyCode() {
 </script>
 
 <template>
-  <div class="flex flex-1 flex-col pt-1">
+  <div class="no-bar flex flex-1 overflow-y-auto flex-col pt-1">
     <h1 class="text-center font-display text-2xl font-bold text-white">Waiting room</h1>
 
     <div class="card mt-4 p-5 text-center">

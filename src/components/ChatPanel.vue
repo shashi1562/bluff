@@ -31,7 +31,7 @@ function send() {
   <!-- The tab. Sits out of the way until there is something to say. -->
   <button
     type="button"
-    class="absolute -top-1 right-0 z-30 grid h-12 w-12 place-items-center rounded-2xl border border-white/15 bg-white/10 text-white backdrop-blur-sm transition active:scale-95"
+    class="absolute right-0 top-0 z-30 grid h-11 w-11 place-items-center rounded-2xl border border-white/15 bg-white/10 text-white backdrop-blur-sm transition active:scale-95"
     :aria-label="room.chatOpen ? 'Close chat' : 'Open chat'"
     :aria-expanded="room.chatOpen"
     @click="room.openChat(!room.chatOpen)"

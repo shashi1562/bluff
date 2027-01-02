@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { RANKS, RANK_NAME, SUIT_NAME } from '../lib/cards.js'
 import PlayingCard from '../components/PlayingCard.vue'
 import PlayerAvatar from '../components/PlayerAvatar.vue'
@@ -122,7 +122,7 @@ function narrate(e) {
 const feed = computed(() => {
   const out = []
   const h = v.value?.history ?? []
-  for (let i = h.length - 1; i >= 0 && out.length < 4; i--) {
+  for (let i = h.length - 1; i >= 0 && out.length < 3; i--) {
     const text = narrate(h[i])
     if (!text) continue
     const e = h[i]
@@ -172,65 +172,183 @@ const canCall = computed(
 )
 const opening = computed(() => bluff.value.myTurn && !v.value?.rank && !v.value?.pendingWin)
 
-/** The width of one card at size `lg`, which the fan geometry is built on. */
-const CARD_W = 74
+/* -------------------------------------------------------------------------
+ * Fitting the whole game on one screen
+ *
+ * Nothing here scrolls. The table is drawn at one fixed design size and then
+ * scaled to whatever room is left over, the way a board is laid out once and
+ * the camera moved; that keeps the heap, the seats and the felt in exactly
+ * the proportions they were drawn in, at every screen size, instead of each
+ * piece reflowing on its own and colliding with the next.
+ * ---------------------------------------------------------------------- */
+const TABLE_W = 416
+const TABLE_H = 304
+
+const stage = ref(null)
+const handBox = ref(null)
+const stageSize = ref({ w: TABLE_W, h: TABLE_H })
+const handW = ref(344)
+
+let watcher = null
+onMounted(() => {
+  if (typeof ResizeObserver === 'undefined') return
+  watcher = new ResizeObserver((entries) => {
+    for (const e of entries) {
+      const r = e.contentRect
+      // A box of no width is a box not laid out yet; keep the last good read
+      // rather than laying the hand out against nothing.
+      if (r.width <= 0) continue
+      if (e.target === handBox.value) handW.value = r.width
+      else if (r.height > 0) stageSize.value = { w: r.width, h: r.height }
+    }
+  })
+  if (stage.value) watcher.observe(stage.value)
+  if (handBox.value) watcher.observe(handBox.value)
+})
+onBeforeUnmount(() => watcher?.disconnect())
+
+/** Never bigger than drawn, and never so small the faces stop reading. */
+const fit = computed(() =>
+  Math.max(
+    0.4,
+    Math.min(1, stageSize.value.w / TABLE_W, stageSize.value.h / TABLE_H),
+  ),
+)
+
+/* -------------------------------------------------------------------------
+ * Your hand
+ *
+ * The hand never scrolls sideways, because a card you cannot see is a card
+ * you will not play. It is laid in as many rows as it takes to keep every
+ * card on screen, and the cards shrink a size at a time as the hand grows,
+ * so a hand of six is held big and a hand of forty is held small — but both
+ * are held whole.
+ * ---------------------------------------------------------------------- */
+const CARD_W = { lg: 74, md: 54, sm: 34 }
+const CARD_H = { lg: 104, md: 76, sm: 48 }
+const ROW_GAP = 6
 
 /**
- * The hand sits as one fanned arc rather than a row that scrolls away. The
- * overlap tightens as the hand grows, so it always stays in the same place.
- *
- * A selected card is lifted clear of the fan, which means it needs a whole
- * card's width to itself — otherwise it covers the two or three cards after
- * it and you cannot see, or reach, the one you wanted next. So picking a card
- * opens a gap after it and the rest of the hand slides along.
+ * Big cards while the hand is small; a row more, and a size down, each time
+ * the hand outgrows what it is holding. The three shapes are all the same
+ * height to within two pixels — 104, 2x76+6, 3x48+12 — so the tray is one
+ * fixed height and the table above it never shifts when the shape changes.
  */
-const fan = computed(() => {
-  const hand = bluff.value.hand
-  const n = hand.length
-  if (!n) return { lefts: [], width: CARD_W, step: 0 }
-
-  const step = Math.max(15, Math.min(34, Math.floor(260 / Math.max(1, n - 1))))
-  const extra = Math.max(0, CARD_W - step)
-
-  const lefts = []
-  let x = 0
-  for (const card of hand) {
-    lefts.push(x)
-    x += step + (bluff.value.selected.includes(card.id) ? extra : 0)
-  }
-  return { lefts, step, width: lefts[n - 1] + CARD_W }
+const shape = computed(() => {
+  const n = bluff.value.hand.length
+  if (n <= 9) return { size: 'lg', rows: 1 }
+  if (n <= 38) return { size: 'md', rows: 2 }
+  return { size: 'sm', rows: 3 }
 })
 
 /**
- * Each card gets its own strip to be tapped on, running from its own left
- * edge to the next card's. The strips tile the hand exactly: none overlaps
- * its neighbour, so a lifted card cannot swallow the taps meant for the card
- * beside it, and none leaves a dead gap between them either.
+ * A selected card is lifted clear, which means it covers the cards after it —
+ * so picking one opens a gap behind it and the row re-spaces to stay inside
+ * the same width. The row is measured, not assumed: whatever width the tray
+ * turns out to have, the cards are laid to fill it and no more.
  */
-const strip = (i) => {
-  const { lefts } = fan.value
-  const n = bluff.value.hand.length
-  return {
-    left: `${lefts[i]}px`,
-    width: `${i === n - 1 ? CARD_W : lefts[i + 1] - lefts[i]}px`,
-    zIndex: bluff.value.selected.includes(bluff.value.hand[i].id) ? 60 + i : i,
-  }
-}
+const hand = computed(() => {
+  const cards = bluff.value.hand
+  const n = cards.length
+  const { size, rows: rowCount } = shape.value
+  const w = CARD_W[size]
+  if (!n) return { rows: [], size, cardW: w, cardH: CARD_H[size] }
 
-/** A shallow arc, so the hand curves the way a held fan of cards does. */
-const curve = (i, n) => {
-  if (n < 2) return { deg: 0, lift: 0 }
-  const t = i / (n - 1) - 0.5
-  return { deg: t * Math.min(26, 150 / n), lift: Math.abs(t) ** 2 * 18 }
-}
+  const per = Math.ceil(n / rowCount)
+  // A single row is fanned, and a fanned card leans past its own edge, so
+  // that row is laid out a little narrower than the tray it sits in.
+  const avail = Math.max(w + 20, handW.value - (rowCount === 1 ? 20 : 0))
+  const rows = []
+
+  for (let r = 0; r < rowCount; r += 1) {
+    const slice = cards.slice(r * per, (r + 1) * per)
+    if (!slice.length) continue
+    const picked = slice.filter((c) => bluff.value.selected.includes(c.id)).length
+
+    // The gap a lifted card needs behind it to stop hiding its neighbour,
+    // trimmed if a row is holding so many picks that it would not fit.
+    const minStep = 9
+    const spare = avail - w - (slice.length - 1) * minStep
+    const gap = Math.max(0, Math.min(Math.round(w * 0.5), picked ? Math.floor(spare / picked) : 0))
+
+    const span = avail - w - picked * gap
+    const step =
+      slice.length > 1
+        ? Math.max(minStep, Math.min(Math.round(w * 0.64), span / (slice.length - 1)))
+        : 0
+
+    const lefts = []
+    let x = 0
+    for (const card of slice) {
+      lefts.push(x)
+      x += step + (bluff.value.selected.includes(card.id) ? gap : 0)
+    }
+    const width = lefts[lefts.length - 1] + w
+
+    rows.push({
+      key: r,
+      width,
+      cards: slice.map((card, i) => {
+        const on = bluff.value.selected.includes(card.id)
+        // One row only: a shallow arc, the way a small hand is really held.
+        const t = rowCount === 1 && slice.length > 1 ? i / (slice.length - 1) - 0.5 : 0
+        return {
+          card,
+          on,
+          // Each card owns the strip from its own edge to the next card's, so
+          // the strips tile the row exactly: a lifted card cannot swallow the
+          // tap meant for the card beside it, and no dead gap sits between.
+          strip: {
+            left: `${lefts[i]}px`,
+            width: `${i === slice.length - 1 ? w : lefts[i + 1] - lefts[i]}px`,
+            zIndex: on ? 60 + i : i,
+          },
+          // Rotated about its own bottom edge, the way a hand is really
+          // held: the cards at the ends lean out and ride up, and no card
+          // ever drops below the baseline the row is standing on.
+          lean: {
+            transform: `translateY(${on ? -14 : 0}px) rotate(${t * Math.min(12, 90 / slice.length)}deg)`,
+          },
+        }
+      }),
+    })
+  }
+
+  return { rows, size, cardW: w, cardH: CARD_H[size] }
+})
+
+/**
+ * The tray is one height whatever the hand holds, so nothing jumps: the
+ * tallest shape, plus the room a picked card needs to lift clear.
+ */
+const TRAY_H = Math.max(CARD_H.lg, CARD_H.md * 2 + ROW_GAP, CARD_H.sm * 3 + ROW_GAP * 2) + 18
+
+/** The rank a one-tap pick would take, and how many of it you are holding. */
+const quick = computed(() => {
+  const r = bluff.value.activeRank
+  if (!r || !bluff.value.myTurn || bluff.value.revealing) return null
+  const mine = bluff.value.hand.filter((c) => c.rank === r)
+  if (!mine.length) return null
+  const on = mine.filter((c) => bluff.value.selected.includes(c.id)).length
+  return { rank: r, name: RANK_NAME[r] ?? r, count: mine.length, on }
+})
+
 </script>
 
 <template>
-  <div v-if="v" class="relative flex flex-1 flex-col">
+  <div v-if="v" class="relative flex min-h-0 flex-1 flex-col">
     <slot name="chat" />
 
-    <!-- The table ---------------------------------------------------------- -->
-    <div class="relative mx-auto mt-1 h-[19rem] w-full max-w-[26rem]">
+    <!-- The table, drawn once and scaled into whatever room is left ------- -->
+    <div ref="stage" class="relative min-h-0 flex-1">
+      <div
+        class="absolute left-1/2 top-1/2 transition-transform duration-300 ease-out"
+        :style="{
+          width: `${TABLE_W}px`,
+          height: `${TABLE_H}px`,
+          transform: `translate(-50%, -50%) scale(${fit})`,
+        }"
+      >
       <!-- felt: a stadium, with an inner ring the way a real one is marked -->
       <div
         class="absolute inset-x-0 bottom-0 top-[9%] rounded-[999px] border border-white/15 bg-[linear-gradient(170deg,rgba(94,64,184,0.85),rgba(70,44,150,0.95))] shadow-[inset_0_10px_30px_rgba(0,0,0,0.3),0_18px_40px_-18px_rgba(0,0,0,0.6)]"
@@ -367,107 +485,75 @@ const curve = (i, n) => {
           </p>
         </div>
       </Transition>
+      </div>
     </div>
 
-    <p class="mt-3 text-center font-display text-lg font-bold text-white">
-      {{ v.pileCount }} card<span v-if="v.pileCount !== 1">s</span> on table
-    </p>
-
-    <!--
-      Everything between the felt and your hand. Wrapped so it can carry its
-      own bottom margin: the hand tray below is pushed down with `mt-auto`,
-      which collapses to nothing once the screen is full, and the two panels
-      would then sit flush against each other.
-    -->
-    <div class="mb-4">
-      <!-- What is going on ------------------------------------------------- -->
-      <div class="mt-3 rounded-3xl border border-white/10 bg-white/[0.07] px-4 py-3">
-        <div class="flex items-center justify-between gap-2">
-          <span class="font-display text-xs font-bold uppercase tracking-[0.12em] text-white/50">
-            On the table
-          </span>
-          <span
-            class="rounded-full bg-white/10 px-3 py-1 font-display text-xs font-bold uppercase tracking-wide text-white/80"
-          >
-            {{ v.pileCount }} card<span v-if="v.pileCount !== 1">s</span>
-          </span>
-        </div>
-
-        <ul v-if="feed.length" class="mt-2 space-y-1">
-          <li
-            v-for="line in feed"
-            :key="line.key"
-            class="truncate font-display font-bold leading-snug"
-            :class="[
-              line.latest ? 'text-base' : 'text-sm',
-              line.called
-                ? 'text-coral'
-                : line.latest && line.mine
-                  ? 'text-sunny'
-                  : line.latest
-                    ? 'text-white'
-                    : 'text-white/60',
-            ]"
-          >
-            {{ line.text
-            }}<span v-if="line.tail" class="font-body font-semibold text-white/50">
-              · {{ line.tail }}</span
-            >
-          </li>
-        </ul>
-        <p v-else class="mt-2 font-display text-sm font-bold text-white/40">Nothing claimed yet.</p>
-
-        <p v-if="v.passStreak" class="mt-1.5 text-xs font-semibold text-white/45">
-          {{ v.passStreak }} of {{ v.activeCount }} passed in a row — at {{ v.activeCount }} the
-          table is cleared.
-        </p>
-      </div>
-
-      <!-- An offer to stop, when two are left ------------------------------- -->
-      <div v-if="v.endVote && !v.spectating" class="mt-2 rounded-3xl bg-sunny px-3 py-3 text-center">
-        <p class="font-display text-sm font-bold text-ink">
-          {{
-            v.endVote.by === bluff.me
-              ? 'Waiting for them to answer…'
-              : `${who(v.endVote.by)} wants to end the game here.`
-          }}
-        </p>
-        <p class="mt-0.5 text-xs font-semibold text-ink-soft">
-          Agreeing settles the places by who is holding fewer cards.
-        </p>
-        <div v-if="v.legal.includes('accept-end')" class="mt-2 flex gap-2">
-          <PopButton tone="grass" size="sm" class="flex-1" @click="bluff.answerEnd(true)">
-            <Icon name="check" :size="17" /> Accept
-          </PopButton>
-          <PopButton tone="white" size="sm" class="flex-1" @click="bluff.answerEnd(false)">
-            Keep playing
-          </PopButton>
-        </div>
-      </div>
-
-      <!-- Rank picker, only when opening a fresh round ----------------------- -->
-      <div v-if="opening && !v.endVote" class="mt-3">
-        <p
-          class="mb-1.5 text-center font-display text-xs font-bold uppercase tracking-wide text-white/55"
+    <!-- What is going on, in as few lines as will carry it ---------------- -->
+    <div class="mt-2 shrink-0 rounded-3xl border border-white/10 bg-white/[0.07] px-3.5 py-2.5">
+      <div class="flex items-center justify-between gap-2">
+        <span class="font-display text-[0.65rem] font-bold uppercase tracking-[0.12em] text-white/50">
+          On the table
+        </span>
+        <span
+          class="rounded-full bg-white/10 px-2.5 py-0.5 font-display text-[0.65rem] font-bold uppercase tracking-wide text-white/80"
         >
-          Name your rank
-        </p>
-        <div class="flex flex-wrap justify-center gap-1.5">
-          <button
-            v-for="r in RANKS"
-            :key="r"
-            type="button"
-            class="h-9 w-9 rounded-xl font-display text-sm font-bold transition"
-            :class="
-              bluff.claimRank === r ? 'bg-sunny text-ink shadow-float' : 'bg-white/15 text-white'
-            "
-            @click="bluff.setClaim(r)"
-          >
-            {{ r }}
-          </button>
-        </div>
+          {{ v.pileCount }} card<span v-if="v.pileCount !== 1">s</span>
+        </span>
       </div>
 
+      <ul v-if="feed.length" class="mt-1 space-y-0.5">
+        <li
+          v-for="line in opening && !v.endVote ? feed.slice(0, 1) : feed"
+          :key="line.key"
+          class="truncate font-display font-bold leading-snug"
+          :class="[
+            line.latest ? 'text-[0.95rem]' : 'text-xs',
+            line.called
+              ? 'text-coral'
+              : line.latest && line.mine
+                ? 'text-sunny'
+                : line.latest
+                  ? 'text-white'
+                  : 'text-white/55',
+          ]"
+        >
+          {{ line.text
+          }}<span v-if="line.tail" class="font-body font-semibold text-white/50">
+            · {{ line.tail }}</span
+          >
+        </li>
+      </ul>
+      <p v-else class="mt-1 font-display text-sm font-bold text-white/40">Nothing claimed yet.</p>
+
+      <p v-if="v.passStreak" class="mt-1 truncate text-[0.7rem] font-semibold text-white/45">
+        {{ v.passStreak }} of {{ v.activeCount }} passed in a row — at {{ v.activeCount }} the table
+        is cleared.
+      </p>
+    </div>
+
+    <!-- An offer to stop, when two are left -------------------------------- -->
+    <div
+      v-if="v.endVote && !v.spectating"
+      class="mt-2 shrink-0 rounded-3xl bg-sunny px-3 py-2.5 text-center"
+    >
+      <p class="font-display text-sm font-bold text-ink">
+        {{
+          v.endVote.by === bluff.me
+            ? 'Waiting for them to answer…'
+            : `${who(v.endVote.by)} wants to end the game here.`
+        }}
+      </p>
+      <p class="mt-0.5 text-[0.7rem] font-semibold text-ink-soft">
+        Agreeing settles the places by who is holding fewer cards.
+      </p>
+      <div v-if="v.legal.includes('accept-end')" class="mt-2 flex gap-2">
+        <PopButton tone="grass" size="sm" class="flex-1" @click="bluff.answerEnd(true)">
+          <Icon name="check" :size="17" /> Accept
+        </PopButton>
+        <PopButton tone="white" size="sm" class="flex-1" @click="bluff.answerEnd(false)">
+          Keep playing
+        </PopButton>
+      </div>
     </div>
 
     <!-- Once you are out there is no hand and nothing to press ------------- -->
@@ -486,57 +572,117 @@ const curve = (i, n) => {
     <!-- Your hand, in its own tray ----------------------------------------- -->
     <div
       v-else
-      class="-mx-4 mt-auto rounded-t-[2rem] border-t border-white/10 bg-white/[0.08] px-4 pb-2 pt-3"
+      class="-mx-4 mt-2 shrink-0 rounded-t-[2rem] border-t border-white/10 bg-white/[0.08] px-4 pb-1.5 pt-2"
     >
-      <div class="mb-1 flex items-baseline justify-between px-1">
-        <span
-          class="flex items-center gap-2 font-display text-xs font-bold uppercase tracking-[0.12em] text-white/60"
-        >
-          <Icon name="cards" :size="16" /> Your hand · {{ bluff.hand.length }}
-        </span>
-        <span v-if="bluff.selected.length" class="font-display text-xs font-bold text-sunny">
-          {{ bluff.selected.length }} selected
-        </span>
+      <!-- Name your rank, when you are the one opening ---------------------- -->
+      <div v-if="opening && !v.endVote" class="mb-1.5">
+        <div class="grid grid-cols-7 gap-1">
+          <button
+            v-for="r in RANKS"
+            :key="r"
+            type="button"
+            class="h-8 rounded-lg font-display text-sm font-bold transition active:scale-90"
+            :class="
+              bluff.claimRank === r
+                ? 'bg-sunny text-ink shadow-float'
+                : 'bg-white/12 text-white/80'
+            "
+            :aria-pressed="bluff.claimRank === r"
+            :aria-label="`Claim ${RANK_NAME[r] ?? r}s`"
+            @click="bluff.setClaim(r)"
+          >
+            {{ r }}
+          </button>
+        </div>
+        <p class="mt-1 text-center text-[0.65rem] font-bold uppercase tracking-wide text-white/40">
+          Name the rank you are claiming
+        </p>
       </div>
 
-      <div class="no-bar overflow-x-auto pb-2 pt-5">
+      <!-- Hand header: what you are holding, and the one-tap pick ----------- -->
+      <div class="mb-0.5 flex items-center justify-between gap-2 px-0.5">
+        <span
+          class="flex shrink-0 items-center gap-1.5 font-display text-[0.7rem] font-bold uppercase tracking-[0.12em] text-white/55"
+        >
+          <Icon name="cards" :size="14" /> Hand · {{ bluff.hand.length }}
+        </span>
+
+        <div class="flex min-w-0 items-center gap-1.5">
+          <button
+            v-if="quick"
+            type="button"
+            class="flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 font-display text-[0.7rem] font-bold transition active:scale-95"
+            :class="
+              quick.on ? 'bg-sunny text-ink shadow-float' : 'bg-white/15 text-white'
+            "
+            @click="bluff.pickRank(quick.rank)"
+          >
+            <Icon name="cards" :size="13" />
+            {{ quick.on ? `${quick.on} of ${quick.count}` : `All ${quick.name}s` }}
+            <span v-if="!quick.on" class="text-white/55">· {{ quick.count }}</span>
+          </button>
+          <button
+            v-if="bluff.selected.length"
+            type="button"
+            class="shrink-0 rounded-full bg-white/10 px-2.5 py-1 font-display text-[0.7rem] font-bold text-white/70 transition active:scale-95"
+            @click="bluff.clearPick()"
+          >
+            Clear
+          </button>
+        </div>
+      </div>
+
+      <!--
+        The hand. Fixed height whatever it holds, so the table above never
+        jumps a pixel as cards leave your hand or land back in it.
+      -->
+      <div
+        ref="handBox"
+        class="relative flex flex-col justify-end gap-[6px]"
+        :style="{ height: `${TRAY_H}px` }"
+        role="group"
+        aria-label="Your hand"
+      >
         <div
-          class="relative mx-auto h-[128px]"
-          :style="{ width: `${fan.width}px` }"
-          role="group"
-          aria-label="Your hand"
+          v-for="row in hand.rows"
+          :key="row.key"
+          class="relative mx-auto"
+          :style="{ height: `${hand.cardH}px`, width: `${row.width}px` }"
         >
           <button
-            v-for="(card, i) in bluff.hand"
-            :key="card.id"
+            v-for="(slot, i) in row.cards"
+            :key="slot.card.id"
             type="button"
             class="absolute bottom-0 top-0 transition-[left,width] duration-200 ease-out"
-            :style="strip(i)"
-            :aria-pressed="bluff.selected.includes(card.id)"
-            :aria-label="`${RANK_NAME[card.rank] ?? card.rank} of ${SUIT_NAME[card.suit]}`"
-            @click="bluff.toggleCard(card.id)"
+            :style="slot.strip"
+            :aria-pressed="slot.on"
+            :aria-label="`${RANK_NAME[slot.card.rank] ?? slot.card.rank} of ${SUIT_NAME[slot.card.suit]}`"
+            @click="bluff.toggleCard(slot.card.id)"
           >
-            <!-- The card itself overflows its strip and takes no taps of its
-                 own, so only the visible sliver is a target. -->
+            <!-- The card overflows its strip and takes no taps of its own, so
+                 only the sliver you can actually see is a target. -->
             <span
-              class="pointer-events-none absolute bottom-0 left-0 block origin-bottom transition-transform duration-150"
-              :style="{
-                transform: `translateY(${curve(i, bluff.hand.length).lift}px) rotate(${curve(i, bluff.hand.length).deg}deg)`,
-              }"
+              class="pointer-events-none absolute bottom-0 left-0 block origin-bottom transition-transform duration-200 ease-out"
+              :style="slot.lean"
             >
               <PlayingCard
-                :card="card"
-                size="lg"
-                :selected="bluff.selected.includes(card.id)"
+                :card="slot.card"
+                :size="hand.size"
+                :selected="slot.on"
                 :dim="!bluff.myTurn || bluff.revealing"
               />
             </span>
+            <span
+              v-if="slot.on"
+              class="pointer-events-none absolute -top-1 left-1/2 z-10 h-1.5 w-1.5 -translate-x-1/2 rounded-full bg-sunny shadow-[0_0_8px_rgba(255,201,60,0.9)]"
+              aria-hidden="true"
+            />
           </button>
         </div>
       </div>
 
       <!-- Actions ----------------------------------------------------------- -->
-      <div v-if="!v.endVote" class="pb-2 safe-b">
+      <div v-if="!v.endVote" class="pb-1 safe-b">
         <div v-if="canCall || bluff.myTurn" class="flex gap-2">
           <PopButton v-if="canCall" tone="coral" size="md" class="flex-1" @click="bluff.callBluff()">
             <Icon name="eye" :size="19" /> Bluff!
@@ -578,33 +724,36 @@ const curve = (i, n) => {
           <span class="h-2 w-2 rounded-full bg-grass" aria-hidden="true" />
         </div>
 
-        <p
-          v-if="bluff.myTurn && bluff.selected.length && !bluff.activeRank"
-          class="mt-2 text-center text-xs font-bold text-sunny"
-        >
-          Pick the rank you are claiming.
+        <!--
+          One line of guidance, always the same height, so pressing a card
+          never shifts the buttons out from under your thumb.
+        -->
+        <p class="mt-1.5 flex h-4 items-center justify-center text-center">
+          <span
+            v-if="bluff.myTurn && bluff.selected.length && !bluff.activeRank"
+            class="font-display text-xs font-bold text-sunny"
+            >Pick the rank you are claiming.</span
+          >
+          <span
+            v-else-if="bluff.canEnd"
+            class="cursor-pointer font-display text-xs font-bold text-white/50 underline underline-offset-4"
+            role="button"
+            tabindex="0"
+            @click="bluff.proposeEnd()"
+            @keydown.enter="bluff.proposeEnd()"
+            >Just the two of you — offer to end it here</span
+          >
+          <span
+            v-else-if="bluff.myTurn && !canPass && !v.pendingWin"
+            class="text-xs font-semibold text-white/50"
+            >You opened the rank, so you have to play something.</span
+          >
+          <span
+            v-else-if="bluff.myTurn"
+            class="truncate font-display text-xs font-bold text-white/75"
+            >{{ headline }}</span
+          >
         </p>
-        <p
-          v-else-if="bluff.myTurn && !canPass && !v.pendingWin"
-          class="mt-2 text-center text-xs font-semibold text-white/50"
-        >
-          You opened the rank, so you have to play something.
-        </p>
-        <p
-          v-else-if="bluff.myTurn"
-          class="mt-2 text-center font-display text-sm font-bold text-white/80"
-        >
-          {{ headline }}
-        </p>
-
-        <button
-          v-if="bluff.canEnd"
-          type="button"
-          class="mt-3 w-full text-center text-xs font-bold text-white/50 underline underline-offset-4"
-          @click="bluff.proposeEnd()"
-        >
-          Just the two of you — offer to end it here
-        </button>
       </div>
     </div>
 

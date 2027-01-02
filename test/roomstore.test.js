@@ -141,7 +141,7 @@ describe('the online screens render', () => {
     await room.start()
     await wrapper.vm.$nextTick()
 
-    expect(wrapper.text()).toContain('Your hand')
+    expect(wrapper.text()).toMatch(/Hand\s*·/)
     expect(wrapper.find('[aria-label="Open chat"]').exists()).toBe(true)
     wrapper.unmount()
   })

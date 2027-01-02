@@ -51,7 +51,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="flex flex-1 flex-col items-center pt-3">
+  <div class="no-bar flex flex-1 overflow-y-auto flex-col items-center pt-3">
     <Icon name="trophy" :size="50" class="animate-bob text-sunny" />
     <h1 class="mt-2 text-center font-display text-3xl font-bold text-white">
       {{ name }} win{{ iWon ? '' : 's' }}!

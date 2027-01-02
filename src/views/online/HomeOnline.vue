@@ -22,7 +22,7 @@ function onCode(e) {
 </script>
 
 <template>
-  <div class="flex flex-1 flex-col pt-1">
+  <div class="no-bar flex flex-1 overflow-y-auto flex-col pt-1">
     <div class="flex justify-center gap-1.5">
       <PlayingCard :card="{ rank: 'A', suit: 'S' }" size="md" class="-rotate-12" />
       <PlayingCard :face="false" size="md" class="translate-y-1" />

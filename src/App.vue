@@ -84,12 +84,12 @@ onBeforeUnmount(() => {
   <div class="sky-bg" aria-hidden="true" />
   <div class="sky-dots" aria-hidden="true" />
 
-  <div class="mx-auto flex min-h-[100svh] w-full max-w-[30rem] flex-col px-4">
-    <header class="flex items-start justify-between gap-2 py-3">
+  <div class="mx-auto flex h-[100svh] w-full max-w-[30rem] flex-col overflow-hidden px-4">
+    <header class="flex shrink-0 items-start justify-between gap-2 py-2">
       <button
         v-if="inGame"
         type="button"
-        class="grid h-12 w-12 place-items-center rounded-2xl border border-white/15 bg-white/10 text-white backdrop-blur-sm transition active:scale-95"
+        class="grid h-11 w-11 place-items-center rounded-2xl border border-white/15 bg-white/10 text-white backdrop-blur-sm transition active:scale-95"
         :aria-label="online ? 'Leave the room' : 'Leave the game'"
         @click="leave"
       >
@@ -126,7 +126,7 @@ onBeforeUnmount(() => {
 
       <button
         type="button"
-        class="grid h-12 w-12 place-items-center rounded-2xl border border-white/15 bg-white/10 text-white backdrop-blur-sm transition active:scale-95"
+        class="grid h-11 w-11 place-items-center rounded-2xl border border-white/15 bg-white/10 text-white backdrop-blur-sm transition active:scale-95"
         :aria-pressed="muted"
         :aria-label="muted ? 'Unmute' : 'Mute'"
         @click="store.setMute(!muted)"
@@ -142,7 +142,7 @@ onBeforeUnmount(() => {
       Demo mode — the other players are bots on this device
     </p>
 
-    <main class="flex flex-1 flex-col">
+    <main class="flex min-h-0 flex-1 flex-col">
       <Transition
         mode="out-in"
         enter-active-class="transition duration-250 ease-out"

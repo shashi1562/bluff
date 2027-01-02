@@ -62,6 +62,7 @@ export const useRoomStore = defineStore('room', () => {
 
   const view = computed(() => (room.value && me.value ? viewOf(room.value, me.value) : null))
   const hand = computed(() => (view.value ? sortHand(view.value.hand) : []))
+  const limit = computed(() => view.value?.claimLimit ?? 4)
   const myTurn = computed(() => Boolean(view.value) && view.value.turnUid === me.value)
   const revealing = computed(() => Boolean(room.value?.reveal) && revealUntil.value > 0)
   const spectating = computed(() => Boolean(view.value?.spectating))
@@ -402,9 +403,41 @@ export const useRoomStore = defineStore('room', () => {
     const at = selected.value.indexOf(id)
     if (at >= 0) selected.value.splice(at, 1)
     else {
-      if (selected.value.length >= (view.value?.claimLimit ?? 4)) return
+      if (selected.value.length >= limit.value) return
       selected.value.push(id)
     }
+    sfx.tap()
+  }
+
+  /**
+   * One tap takes the whole rank — the move you make most often in this game,
+   * and the one that is most tedious to assemble a card at a time. Tapping it
+   * again puts them all back, so the same chip picks and unpicks.
+   *
+   * It never takes more than the claim limit, and it never disturbs a card of
+   * another rank you had already chosen: those are dropped only to make room,
+   * newest first, because the limit leaves no other way to honour the tap.
+   */
+  function pickRank(rank) {
+    if (!myTurn.value || revealing.value) return
+    const mine = hand.value.filter((c) => c.rank === rank).map((c) => c.id)
+    if (!mine.length) return
+    const already = mine.filter((id) => selected.value.includes(id))
+
+    if (already.length && already.length === Math.min(mine.length, limit.value)) {
+      selected.value = selected.value.filter((id) => !mine.includes(id))
+    } else {
+      const keep = selected.value.filter((id) => !mine.includes(id))
+      const spare = Math.max(0, limit.value - Math.min(mine.length, limit.value))
+      selected.value = [...keep.slice(0, spare), ...mine.slice(0, limit.value)]
+    }
+    sfx.tap()
+  }
+
+  /** Put everything back down, for when the pick was wrong from the start. */
+  function clearPick() {
+    if (!selected.value.length) return
+    selected.value = []
     sfx.tap()
   }
 
@@ -513,6 +546,7 @@ export const useRoomStore = defineStore('room', () => {
     chat,
     view,
     hand,
+    limit,
     myTurn,
     revealing,
     spectating,
@@ -538,6 +572,8 @@ export const useRoomStore = defineStore('room', () => {
     teardown,
     toggleCard,
     setClaim,
+    pickRank,
+    clearPick,
     playSelected,
     passTurn,
     callBluff,
