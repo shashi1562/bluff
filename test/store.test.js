@@ -5,6 +5,7 @@ import { useBluffStore } from '../src/stores/bluff.js'
 import { useShellStore } from '../src/stores/shell.js'
 import App from '../src/App.vue'
 import { RANKS } from '../src/lib/cards.js'
+import { applyAction } from '../src/lib/bluff.js'
 
 /** The width the hand lays itself out against before anything measures it. */
 const HAND_W = 344
@@ -564,6 +565,48 @@ describe('the screens render', () => {
     const panel = wrapper.findAll('div').find((d) => d.classes().includes('shrink-0') && d.text().includes('On the table'))
     expect(panel).toBeTruthy()
     expect(panel.text()).not.toContain('Hand ·')
+    wrapper.unmount()
+  })
+
+  /**
+   * Straight from a bug report: Meloni claimed, Tango and Biscuit both passed,
+   * and by the time it came round the call had quietly expired. Passes leave
+   * the claim standing now, so the call is still there to take.
+   */
+  it('still offers the call after everyone else has passed on the claim', async () => {
+    useShellStore().mode = 'local'
+    const wrapper = mount(App)
+    const s = useBluffStore()
+    s.settings.bots = 3
+    s.start()
+
+    const [meloni, tango, biscuit] = s.state.order.filter((uid) => uid !== s.me)
+    const claim = s.state.hands[meloni][0]
+    s.state = {
+      ...s.state,
+      seat: s.state.order.indexOf(meloni),
+      rank: null,
+    }
+    s.state = applyAction(s.state, {
+      type: 'play',
+      by: meloni,
+      cardIds: [claim.id],
+      rank: claim.rank === 'K' ? 'Q' : 'K',
+    })
+    for (const uid of [tango, biscuit]) {
+      s.state = applyAction(s.state, { type: 'pass', by: uid })
+    }
+    await wrapper.vm.$nextTick()
+
+    expect(s.state.order[s.state.seat]).toBe(s.me) // our go has come round
+    expect(s.view.legal).toContain('challenge')
+    expect(wrapper.text()).toContain('Bluff!')
+
+    // And the table says whose claim it is, not just who passed last.
+    expect(flat(wrapper.text())).toContain('open to call')
+
+    await wrapper.findAll('button').find((b) => b.text().includes('Bluff!')).trigger('click')
+    expect(s.view.reveal.accused).toBe(meloni)
     wrapper.unmount()
   })
 

@@ -265,14 +265,30 @@ describe('a challenge, end to end', () => {
     expect(t.at('A').reveal.challenger).toBe(winner)
   })
 
-  it('shuts the window as soon as the next player does something else', () => {
-    const { t, challenger } = afterFalseClaim()
+  /**
+   * A pass says you will not follow the claim, not that you believe it — so
+   * the claim stays on the table and the cards behind it stay sealed where
+   * they are, ready for a call that comes several passes later.
+   */
+  it('leaves the claim callable, and sealed, after somebody passes on it', async () => {
+    const { t, accused, challenger } = afterFalseClaim()
     t.io[challenger].update(
       passPatch(t.at(challenger), { me: challenger, at: 2, key: t.io[challenger].key }),
     )
     const after = t.at('A').order[t.at('A').table.seat]
-    expect(viewOf(t.at(after), after).legal).not.toContain('challenge')
-    expect(() => challengePatch(t.at(after), { me: after })).toThrow(/no fresh play/i)
+    expect(after).not.toBe(challenger)
+
+    // Still callable by the player whose turn it now is...
+    expect(viewOf(t.at(after), after).legal).toContain('challenge')
+    // ...and by the one who already passed on it.
+    expect(viewOf(t.at(challenger), challenger).legal).toContain('challenge')
+    // The cards behind it are still nobody's to read while the claim stands.
+    expect(() => t.io[after].read('play')).toThrow()
+
+    t.io[after].update(challengePatch(t.at(after), { me: after }))
+    await t.settle()
+    expect(t.at('A').reveal.accused).toBe(accused)
+    expect(t.at('A').reveal.bluffing).toBe(true)
   })
 
   it('finishes even when the challenger’s phone disappears', async () => {

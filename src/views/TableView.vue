@@ -501,9 +501,31 @@ const quick = computed(() => {
         </span>
       </div>
 
+      <!--
+        The claim that is still open to a call, said plainly. Passes no longer
+        shut the window, so the newest thing that happened is often somebody
+        passing — and then the history alone would not tell you who it is you
+        would be calling, or on what.
+      -->
+      <p
+        v-if="v.lastPlay"
+        class="mt-1 flex items-center gap-1.5 truncate font-display text-[0.95rem] font-bold"
+        :class="v.lastPlay.uid === bluff.me ? 'text-sunny' : 'text-white'"
+      >
+        <span
+          class="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-coral"
+          aria-hidden="true"
+        />
+        <span class="truncate">
+          {{ who(v.lastPlay.uid) }} claim{{ v.lastPlay.uid === bluff.me ? '' : 's' }}
+          {{ v.lastPlay.count }} × {{ RANK_NAME[v.lastPlay.rank] ?? v.lastPlay.rank }}
+        </span>
+        <span v-if="canCall" class="shrink-0 text-xs font-bold text-coral">open to call</span>
+      </p>
+
       <ul v-if="feed.length" class="mt-1 space-y-0.5">
         <li
-          v-for="line in opening && !v.endVote ? feed.slice(0, 1) : feed"
+          v-for="line in opening && !v.endVote ? feed.slice(0, 1) : feed.slice(0, v.lastPlay ? 2 : 3)"
           :key="line.key"
           class="truncate font-display font-bold leading-snug"
           :class="[
@@ -748,11 +770,9 @@ const quick = computed(() => {
             class="text-xs font-semibold text-white/50"
             >You opened the rank, so you have to play something.</span
           >
-          <span
-            v-else-if="bluff.myTurn"
-            class="truncate font-display text-xs font-bold text-white/75"
-            >{{ headline }}</span
-          >
+          <span v-else class="truncate font-display text-xs font-bold text-white/75">{{
+            headline
+          }}</span>
         </p>
       </div>
     </div>

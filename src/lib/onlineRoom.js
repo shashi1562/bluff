@@ -398,10 +398,12 @@ export function passPatch(room, { me, at = 0, key }) {
     }
   }
 
+  // The claim stays on the table, and stays callable: passing says only that
+  // you will not follow it, not that you believe it. `play` — the cards
+  // behind the claim — is left sealed where it is, because a call that comes
+  // three passes later still has to be able to turn them over.
   return {
-    table: { ...t, passStreak: streak, lastPlay: null, seat: nextSeat(room), phase: PHASE.PLAY },
-    // The window on the previous claim shuts the moment anyone else acts.
-    play: null,
+    table: { ...t, passStreak: streak, seat: nextSeat(room), phase: PHASE.PLAY },
     reveal: null,
     [`history/${key('h')}`]: entry,
   }

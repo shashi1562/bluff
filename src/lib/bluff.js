@@ -124,10 +124,14 @@ export function cardCounts(state) {
  * Can this player challenge right now?
  *
  * Anyone still in the game may call a claim — you do not have to wait for your
- * turn — except the player who made it. What you cannot do is call an old one:
- * `lastPlay` is cleared by every other action, so the window is open only
- * between a claim and whatever happens next. Two people reaching for it at
- * once is settled by whoever gets there first; `challenge` refuses the second.
+ * turn — except the player who made it. The claim stands until something
+ * settles it: the next claim played on top of it, a call, or the rank ending
+ * and the pile being swept. Passes do not count, so every player gets a turn
+ * in which they could still call the claim in front of them. What you cannot
+ * do is call a claim that one of those has already cleared away.
+ *
+ * Two people reaching for it at once is settled by whoever gets there first;
+ * `challenge` refuses the second.
  */
 export function canChallenge(state, uid) {
   if (!state || state.status !== STATUS.PLAYING) return false
@@ -377,10 +381,14 @@ export function pass(state, { by, at = 0 }) {
     }
   }
 
+  // The claim stays on the table, and stays callable. Passing says only that
+  // you will not follow it, not that you believe it: a player who has not had
+  // a turn yet still gets their chance to call, which is the whole point of
+  // letting anyone call at all. It is the next claim, or a call, or the rank
+  // ending, that shuts the window — never a pass.
   return {
     ...state,
     passStreak,
-    lastPlay: null,
     reveal: null,
     seat: nextSeat(state),
     history: [...state.history, entry],

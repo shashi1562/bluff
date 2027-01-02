@@ -234,11 +234,51 @@ describe('challenge', () => {
     }
   })
 
-  it('the window shuts as soon as the next player acts', () => {
-    const afterPass = pass(bluffed(), { by: 'B' })
-    expect(afterPass.lastPlay).toBe(null)
-    expect(canChallenge(afterPass, 'C')).toBe(false)
-    expect(() => challenge(afterPass, { by: 'C' })).toThrow(/no fresh play/i)
+  /**
+   * Passing says you will not follow the claim, not that you believe it. If a
+   * pass shut the window, only the player sitting immediately after the claim
+   * would ever get to call one, and 'anyone may call' would mean nothing.
+   */
+  it('leaves the claim callable however many people pass on it', () => {
+    let g = pass(bluffed(), { by: 'B' })
+    expect(g.lastPlay.uid).toBe('A')
+    expect(canChallenge(g, 'C')).toBe(true)
+    expect(canChallenge(g, 'B')).toBe(true) // passing does not spend your call
+
+    g = pass(g, { by: 'C' })
+    expect(canChallenge(g, 'D')).toBe(true)
+    expect(g.order[g.seat]).toBe('D') // D's turn has come round, and D can call
+    expect(legalActions(g, 'D')).toContain('challenge')
+
+    const out = challenge(g, { by: 'D' })
+    expect(out.reveal.bluffing).toBe(true)
+    expect(out.reveal.accused).toBe('A')
+  })
+
+  it('shuts the window on the next claim, which replaces it', () => {
+    const withC = gameWith({
+      seat: 1,
+      rank: '3',
+      hands: { A: [c('a9', 'K')], B: [c('b1', '5')], C: [c('c1', '3')], D: [] },
+      pile: [c('a1', '3'), c('a2', '6')],
+      lastPlay: { uid: 'A', seat: 0, rank: '3', count: 2, cardIds: ['a1', 'a2'] },
+      lastSubmitter: 'A',
+    })
+    const played = play(pass(withC, { by: 'B' }), { by: 'C', cardIds: ['c1'], rank: '3' })
+    // A's claim is gone — the only thing callable now is C's.
+    expect(played.lastPlay.uid).toBe('C')
+    expect(canChallenge(played, 'B')).toBe(true)
+    expect(canChallenge(played, 'C')).toBe(false)
+  })
+
+  it('shuts the window when the rank ends and the pile is swept', () => {
+    let g = bluffed()
+    for (const uid of ['B', 'C', 'D', 'A']) g = pass(g, { by: uid })
+    // Everyone passed in an unbroken run, so the cards left the game.
+    expect(g.pile).toHaveLength(0)
+    expect(g.lastPlay).toBe(null)
+    expect(canChallenge(g, 'B')).toBe(false)
+    expect(() => challenge(g, { by: 'B' })).toThrow(/no fresh play/i)
   })
 
   it('a resolved play cannot be challenged twice', () => {

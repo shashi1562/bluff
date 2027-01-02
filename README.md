@@ -18,9 +18,12 @@ dealt the Ace of Spades opens**, and it stays in their hand as an ordinary card.
 - Everyone after them must claim that **same rank** until the rank ends.
 - On your turn you may **play** or **pass**.
 - **Anyone may call a bluff**, turn or no turn — everyone except the player who
-  made the claim. The window shuts the moment anybody else acts, and the
-  **first call wins**: two people reaching for it at once is settled by
-  whoever gets there first, and the slower one is told so.
+  made the claim. A claim stands until the **next claim is played on top of
+  it**, until somebody calls it, or until the rank ends and the pile is swept.
+  **Passing does not shut the window** — it says you will not follow the claim,
+  not that you believe it — so everybody gets a turn in which they could still
+  call it. The **first call wins**: two people reaching for it at once is
+  settled by whoever gets there first, and the slower one is told so.
 - A challenge turns over **only the latest submission**. Everything buried
   under it in the pile stays face-down.
   - **They were lying** → they take the whole pile, and you open the next rank.
