@@ -371,16 +371,16 @@ describe('the screens render', () => {
 
     const CARD_W = 74
     const CARD_H = 104
-    // The box the fan is allowed to occupy, from the template.
-    const BOX_W = 180
-    const BOX_H = 140
+    // The box the heap is allowed to occupy, from the template.
+    const BOX_W = 236
+    const BOX_H = 196
 
     const backs = wrapper.findAll('[aria-label="Face-down card"]')
     expect(backs.length).toBeGreaterThan(0)
 
     for (const back of backs) {
       const style = back.attributes('style') ?? ''
-      // Centred first, or the fan spreads from the corner.
+      // Centred first, or the heap spreads from the corner.
       expect(style).toContain('translate(-50%, -50%)')
 
       // A card may be moved more than once; the offsets add up.

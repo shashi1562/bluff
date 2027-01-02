@@ -46,40 +46,36 @@ const ring = computed(() => {
 })
 
 /**
- * The pile, as a fan: every card laid on the one before it, turning a little
- * further each time, newest on top and standing slightly clear of the rest.
+ * The pile, as a heap. Cards are not squared up on the table: each one lands
+ * where it was tossed, turned its own way, half across the one before it. The
+ * places are a fixed list rather than random, so a card that is already down
+ * never moves when the next one lands — only the new card appears.
+ *
+ * The numbers are chosen against the arithmetic. A 74x104 card turned 24deg
+ * has a bounding box of about 110x125, so the widest and lowest places reach
+ * 117px and 96px from the middle, and the 236x196 box below holds every one
+ * of them — which in turn sits inside the felt down to a 300px screen.
  */
-const fanned = computed(() => {
-  const total = v.value?.pileCount ?? 0
-  const n = Math.min(total, 7)
-  if (!n) return []
-  // Cards land on top of one another, turned a little further each time,
-  // rather than spreading out along a line. The numbers are chosen against
-  // the arithmetic: a card turned 28deg has a bounding box of about 114x127,
-  // so the widest fan reaches 87x66 from the middle and the 180x140 box below
-  // holds it — which in turn sits inside the felt at every height.
-  const spread = Math.min(44, 9 * n)
-  const stepDeg = n > 1 ? spread / (n - 1) : 0
-  const radius = 58
+const HEAP = [
+  { x: -62, y: 6, r: -24 },
+  { x: -16, y: -32, r: -7 },
+  { x: 28, y: -30, r: 11 },
+  { x: 58, y: 14, r: 23 },
+  { x: -34, y: 36, r: -14 },
+  { x: 4, y: 42, r: 3 },
+  { x: 44, y: 32, r: 17 },
+]
 
-  return Array.from({ length: n }, (_, i) => {
-    const deg = -spread / 2 + i * stepDeg
-    const rad = (deg * Math.PI) / 180
-    const newest = i === n - 1
-    return {
-      key: i,
-      newest,
-      style: {
-        transform: [
-          'translate(-50%, -50%)',
-          `translate(${Math.sin(rad) * radius}px, ${(1 - Math.cos(rad)) * radius}px)`,
-          `rotate(${deg + (newest ? 6 : 0)}deg)`,
-          newest ? 'translate(8px, -4px)' : '',
-        ].join(' '),
-        zIndex: i,
-      },
-    }
-  })
+const heap = computed(() => {
+  const total = v.value?.pileCount ?? 0
+  const n = Math.min(total, HEAP.length)
+  return HEAP.slice(0, n).map((spot, i) => ({
+    key: i,
+    style: {
+      transform: `translate(-50%, -50%) translate(${spot.x}px, ${spot.y}px) rotate(${spot.r}deg)`,
+      zIndex: i,
+    },
+  }))
 })
 
 const claimWord = computed(() => {
@@ -246,14 +242,14 @@ const curve = (i, n) => {
       />
 
       <!-- what is on the table -->
-      <div class="absolute inset-x-0 top-[46%] flex -translate-y-1/2 flex-col items-center">
-        <div class="relative h-[140px] w-[180px]">
+      <div class="absolute inset-x-0 top-[50%] flex -translate-y-1/2 flex-col items-center">
+        <div class="relative h-[196px] w-[236px]">
           <TransitionGroup
             enter-active-class="transition duration-300 ease-out"
             enter-from-class="opacity-0 -translate-y-6 scale-105"
           >
             <PlayingCard
-              v-for="card in fanned"
+              v-for="card in heap"
               :key="card.key"
               :face="false"
               size="lg"
@@ -266,26 +262,31 @@ const curve = (i, n) => {
             class="absolute left-1/2 top-1/2 grid h-[104px] w-[74px] -translate-x-1/2 -translate-y-1/2 place-items-center rounded-[10px] border-2 border-dashed border-white/20 text-[0.65rem] font-bold text-white/35"
             >empty</span
           >
-          <!-- how many are down, on the pile itself -->
+
+          <!--
+            The count and the claim lie across the heap rather than under it,
+            the way a marker and a called rank would sit on a real table. Both
+            are above every card, so the heap can grow without moving them.
+          -->
           <span
             v-if="v.pileCount"
-            class="absolute bottom-[-6px] left-1/2 z-20 grid h-9 min-w-[2.25rem] -translate-x-1/2 place-items-center rounded-full border-2 border-[#8a6410] bg-[linear-gradient(180deg,#FFD770,#E7A81B)] px-2 font-display text-base font-bold text-[#4A2F04] shadow-[0_4px_12px_rgba(0,0,0,0.4)]"
+            class="absolute left-1/2 top-[40%] z-20 grid h-10 min-w-[2.5rem] -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-[#191041] px-1.5 font-display text-base font-bold text-white shadow-[0_6px_16px_rgba(0,0,0,0.45)] ring-1 ring-white/10"
             :title="`${v.pileCount} cards face-down on the table`"
             >{{ v.pileCount }}</span
           >
-        </div>
 
-        <span
-          v-if="v.rank"
-          class="relative z-20 mt-3 inline-flex items-center gap-2 rounded-full border border-[#9a7310] bg-[linear-gradient(180deg,#FFD770,#E7A81B)] px-5 py-2 font-display text-lg font-bold text-[#4A2F04] shadow-[0_6px_18px_rgba(255,201,60,0.4),0_0_26px_rgba(255,201,60,0.3)]"
-        >
-          <Icon name="cards" :size="19" /> Rank {{ claimWord }}
-        </span>
-        <span
-          v-else
-          class="relative z-20 mt-3 rounded-full bg-white/15 px-5 py-2 font-display text-base font-bold text-white/70"
-          >No rank yet</span
-        >
+          <span
+            v-if="v.rank"
+            class="absolute left-1/2 top-[68%] z-20 inline-flex -translate-x-1/2 -translate-y-1/2 items-center gap-2 whitespace-nowrap rounded-full border border-[#9a7310] bg-[linear-gradient(180deg,#FFD770,#E7A81B)] px-5 py-2 font-display text-lg font-bold text-[#4A2F04] shadow-[0_6px_18px_rgba(255,201,60,0.4),0_0_26px_rgba(255,201,60,0.3)]"
+          >
+            <Icon name="cards" :size="19" /> Rank {{ claimWord }}
+          </span>
+          <span
+            v-else
+            class="absolute left-1/2 top-[68%] z-20 -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-full bg-ink-deep/70 px-5 py-2 font-display text-base font-bold text-white/70 shadow-[0_6px_16px_rgba(0,0,0,0.4)]"
+            >No rank yet</span
+          >
+        </div>
       </div>
 
       <!-- everyone else, seated on the rim -->
